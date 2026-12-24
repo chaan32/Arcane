@@ -1,13 +1,13 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import type { Client, StompSubscription } from "@stomp/stompjs";
 import { Ban, Loader2, MessageCircle, Send, ThumbsDown, ThumbsUp } from "lucide-react";
 import { ExternalImage } from "@/components/common/ExternalImage";
 import MarkdownPreview from "@/components/guides/MarkdownPreview";
-import { useMockAuth } from "@/hooks/useMockAuth";
+import { useAuth } from "@/hooks/useAuth";
 import {
   blockChatRoom,
   COMMUNITY_CHAT_CHANGE_EVENT,
@@ -15,6 +15,7 @@ import {
   dislikeGuideComment,
   fetchGuideComments,
   fetchGuidePost,
+  fetchChatRoom,
   likeGuideComment,
   openGuideChatRoom,
 } from "@/services/communityApi";
@@ -22,7 +23,8 @@ import {
   createChatStompClient,
   parseChatSocketPayload,
 } from "@/services/chatStompClient";
-import { getAuthToken } from "@/lib/mockAuth";
+import { applyReadReceipt, mergeChatHistory, mergeRoomUpdate } from "@/lib/chatRoomState";
+import { getAuthToken } from "@/lib/auth";
 import type { ChatMessage, ChatRoom, GuideComment, GuidePost } from "@/types/community";
 import LoginDialog from "@/components/auth/LoginDialog";
 import { getDataDragonChampionIconUrl } from "@/services/dataDragonApi";
@@ -65,7 +67,7 @@ export default function GuideDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const resolvedParams = React.use(params);
-  const { user } = useMockAuth();
+  const { user } = useAuth();
   const [guide, setGuide] = useState<GuidePost | null>(null);
   const [comments, setComments] = useState<GuideComment[]>([]);
   const [comment, setComment] = useState("");
@@ -80,6 +82,9 @@ export default function GuideDetailPage({
   const [isSocketConnected, setIsSocketConnected] = useState(false);
   const [pendingCommentReactionId, setPendingCommentReactionId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
+  const [loadingOlderChat, setLoadingOlderChat] = useState(false);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const chatScrollAnchorRef = useRef<{height: number; top: number} | null>(null);
   const chatMessagesEndRef = useRef<HTMLDivElement | null>(null);
   const stompClientRef = useRef<Client | null>(null);
   const roomSubscriptionRef = useRef<StompSubscription | null>(null);
@@ -124,13 +129,29 @@ export default function GuideDetailPage({
     [guide, user]
   );
 
+  const lastChatMessageId = chatRoom?.messages.at(-1)?.id;
   useEffect(() => {
-    if (!chatRoom) return;
+    window.requestAnimationFrame(() => chatMessagesEndRef.current?.scrollIntoView({ block: "end" }));
+  }, [chatRoom?.id, lastChatMessageId]);
 
-    window.requestAnimationFrame(() => {
-      chatMessagesEndRef.current?.scrollIntoView({ block: "end" });
-    });
-  }, [chatRoom, chatRoom?.messages.length]);
+  useLayoutEffect(() => {
+    const anchor=chatScrollAnchorRef.current, container=chatScrollRef.current;
+    if(anchor && container) container.scrollTop=anchor.top+container.scrollHeight-anchor.height;
+    chatScrollAnchorRef.current=null;
+  }, [chatRoom?.messages.length]);
+
+  const loadOlderChat = async () => {
+    if(!chatRoom?.nextBeforeId || loadingOlderChat) return;
+    const id=chatRoom.id;
+    setLoadingOlderChat(true);
+    try {
+      const page=await fetchChatRoom(id,chatRoom.nextBeforeId);
+      const container=chatScrollRef.current;
+      if(container) chatScrollAnchorRef.current={height:container.scrollHeight,top:container.scrollTop};
+      setChatRoom(current => current?.id === id ? mergeChatHistory(current,page,true) : current);
+    } catch { setErrorMessage("이전 대화를 불러오지 못했습니다. 다시 시도해주세요."); }
+    finally { setLoadingOlderChat(false); }
+  };
 
   useEffect(() => {
     chatRoomMessagesRef.current = chatRoom?.messages ?? [];
@@ -138,14 +159,14 @@ export default function GuideDetailPage({
 
   const publishChatRead = useCallback((roomId: string, readTargetMessageId?: string) => {
     const client = stompClientRef.current;
-    if (!client?.connected) return;
+    if (!client?.connected || !readTargetMessageId || !/^\d+$/.test(readTargetMessageId)) return;
     if (readTargetMessageId && readPublishStateRef.current[roomId] === readTargetMessageId) {
       return;
     }
 
     client.publish({
       destination: `/pub/chat/rooms/${roomId}/read`,
-      body: "{}",
+      body: JSON.stringify({ throughMessageId: readTargetMessageId }),
     });
 
     if (readTargetMessageId) {
@@ -156,10 +177,10 @@ export default function GuideDetailPage({
   const applySocketRoom = useCallback((nextRoom: ChatRoom) => {
     setChatRoom((currentRoom) =>
       currentRoom && currentRoom.id === nextRoom.id && !isSameChatRoom(currentRoom, nextRoom)
-        ? nextRoom
+        ? mergeRoomUpdate(currentRoom, nextRoom, user?.id)
         : currentRoom
     );
-  }, []);
+  }, [user?.id]);
 
   const appendSocketMessage = useCallback(
     (nextMessage: ChatMessage) => {
@@ -218,13 +239,14 @@ export default function GuideDetailPage({
               return;
             }
 
+            if (parsedPayload.kind === "read") {
+              setChatRoom(current => current ? applyReadReceipt(current, parsedPayload.receipt, user.id) : current);
+              return;
+            }
             appendSocketMessage(parsedPayload.message);
           }
         );
-        const lastReceivedMessage = [...chatRoomMessagesRef.current]
-          .reverse()
-          .find((message) => message.sender.id !== user.id);
-        publishChatRead(roomId, lastReceivedMessage?.id);
+        publishChatRead(roomId, chatRoomMessagesRef.current.at(-1)?.id);
       },
       onDisconnect: () => {
         setIsSocketConnected(false);
@@ -401,7 +423,7 @@ export default function GuideDetailPage({
     setIsBlockingChat(true);
     try {
       const blockedRoom = await blockChatRoom(chatRoom.id);
-      setChatRoom(blockedRoom);
+      setChatRoom(current => current ? { ...current, blocked: blockedRoom.blocked, blockedBy: blockedRoom.blockedBy } : blockedRoom);
       setErrorMessage("차단된 대화입니다. 더 이상 메시지를 보낼 수 없습니다.");
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "채팅방을 차단하지 못했습니다.");
@@ -412,10 +434,10 @@ export default function GuideDetailPage({
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-[radial-gradient(circle_at_top_left,_#ffe0ee_0%,_#fff6fb_46%,_#fffafd_100%)] px-4 py-12 text-[#69324b]">
-        <div className="mx-auto max-w-[34rem] rounded-[2rem] border border-white/75 bg-white/94 p-8 text-center shadow-[0_26px_72px_rgba(205,79,134,0.16)]">
-          <Loader2 className="mx-auto h-10 w-10 animate-spin text-[#e75491]" />
-          <h1 className="mt-4 text-2xl font-black">공략을 불러오는 중입니다</h1>
+      <div className="min-h-screen bg-canvas px-4 py-12 text-ink">
+        <div className="mx-auto max-w-[34rem] rounded-xl border border-line bg-white p-8 text-center">
+          <Loader2 className="mx-auto h-10 w-10 animate-spin text-primary" />
+          <h1 className="mt-4 text-2xl font-bold">공략을 불러오는 중입니다</h1>
         </div>
       </div>
     );
@@ -423,8 +445,8 @@ export default function GuideDetailPage({
 
   if (!guide) {
     return (
-      <div className="min-h-screen bg-[radial-gradient(circle_at_top_left,_#ffe0ee_0%,_#fff6fb_46%,_#fffafd_100%)] px-4 py-12 text-[#69324b]">
-        <div className="mx-auto max-w-[34rem] rounded-[2rem] border border-white/75 bg-white/94 p-8 text-center shadow-[0_26px_72px_rgba(205,79,134,0.16)]">
+      <div className="min-h-screen bg-canvas px-4 py-12 text-ink">
+        <div className="mx-auto max-w-[34rem] rounded-xl border border-line bg-white p-8 text-center">
           <Image
             src="/sad_mumu.png"
             alt="공략 없음"
@@ -433,13 +455,13 @@ export default function GuideDetailPage({
             sizes="140px"
             className="mx-auto h-36 w-36 object-contain"
           />
-          <h1 className="mt-4 text-2xl font-black">공략을 찾을 수 없습니다</h1>
+          <h1 className="mt-4 text-2xl font-bold">공략을 찾을 수 없습니다</h1>
           {errorMessage && (
-            <p className="mt-2 text-sm font-bold text-[#a76886]">{errorMessage}</p>
+            <p className="mt-2 text-sm font-medium text-muted">{errorMessage}</p>
           )}
           <Link
             href="/guides"
-            className="mt-6 inline-flex rounded-full bg-[#f45f9c] px-5 py-3 text-sm font-black text-white"
+            className="mt-6 inline-flex rounded-md bg-primary px-5 py-3 text-sm font-semibold text-white"
           >
             공략 목록
           </Link>
@@ -449,10 +471,10 @@ export default function GuideDetailPage({
   }
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(circle_at_top_left,_#ffe0ee_0%,_#fff6fb_46%,_#fffafd_100%)] px-4 py-8 text-[#69324b]">
+    <div className="min-h-screen bg-canvas px-4 py-8 text-ink">
       <div className="mx-auto grid w-full max-w-[90rem] gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="flex min-w-0 flex-col gap-4">
-          <article className="overflow-hidden rounded-[2rem] border border-white/75 bg-white/94 shadow-[0_26px_72px_rgba(205,79,134,0.16)] ring-1 ring-[#f8dce8]/60">
+          <article className="overflow-hidden rounded-xl border border-line bg-white">
             <div className="grid gap-5 p-5 lg:grid-cols-[9rem_minmax(0,1fr)]">
               <ExternalImage
                 src={
@@ -463,39 +485,39 @@ export default function GuideDetailPage({
                 width={144}
                 height={144}
                 sizes="144px"
-                fallback={<div className="h-36 w-36 rounded-[1.75rem] bg-[#fff0f7]" />}
-                className="h-36 w-36 rounded-[1.75rem] object-cover shadow-[0_18px_38px_rgba(205,79,134,0.16)]"
+                fallback={<div className="h-36 w-36 rounded-xl bg-tint" />}
+                className="h-36 w-36 rounded-xl object-cover"
               />
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-full bg-[#fff0f7] px-3 py-1 text-xs font-black text-[#e75491] ring-1 ring-[#ffd1e3]">
+                  <span className="rounded-md bg-tint px-3 py-1 text-xs font-semibold text-primary ring-1 ring-line">
                     {guide.champion.nameKo}
                   </span>
-                  <span className="text-xs font-bold text-[#a76886]">
+                  <span className="text-xs font-medium text-muted">
                     {formatDateTime(guide.updatedAt)}
                   </span>
                 </div>
-                <h1 className="mt-4 break-keep text-3xl font-black leading-tight tracking-normal lg:text-5xl">
+                <h1 className="mt-4 break-keep text-3xl font-bold leading-tight tracking-normal lg:text-5xl">
                   {guide.title}
                 </h1>
-                <p className="mt-3 break-keep text-base font-bold leading-7 text-[#a76886]">
+                <p className="mt-3 break-keep text-base font-medium leading-7 text-muted">
                   {guide.summary}
                 </p>
                 <div className="mt-5 flex flex-wrap items-center gap-2">
-                  <span className="rounded-full bg-[#fff7fb] px-3 py-1.5 text-xs font-black text-[#a76886]">
+                  <span className="rounded-md bg-subtle px-3 py-1.5 text-xs font-semibold text-muted">
                     작성자 {guide.author.name}
                   </span>
-                  <span className="rounded-full bg-[#fff7fb] px-3 py-1.5 text-xs font-black text-[#a76886]">
+                  <span className="rounded-md bg-subtle px-3 py-1.5 text-xs font-semibold text-muted">
                     조회 {guide.viewCount}
                   </span>
-                  <span className="rounded-full bg-[#fff7fb] px-3 py-1.5 text-xs font-black text-[#a76886]">
+                  <span className="rounded-md bg-subtle px-3 py-1.5 text-xs font-semibold text-muted">
                     댓글 {comments.length}
                   </span>
                   {user ? (
                     <button
                       type="button"
                       onClick={openChat}
-                      className="inline-flex items-center gap-2 rounded-full bg-[#f45f9c] px-4 py-2 text-xs font-black text-white shadow-[0_12px_24px_rgba(205,79,134,0.22)]"
+                      className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-xs font-semibold text-white"
                     >
                       <MessageCircle className="h-4 w-4" />
                       {isChatOpening ? "채팅 여는 중" : isAuthor ? "내 공략 메모" : "작성자에게 채팅"}
@@ -504,7 +526,7 @@ export default function GuideDetailPage({
                     <button
                       type="button"
                       onClick={() => setIsLoginOpen(true)}
-                      className="rounded-full border border-[#ffd1e3] bg-[#fff0f7] px-4 py-2 text-xs font-black text-[#e75491]"
+                      className="rounded-md border border-line bg-tint px-4 py-2 text-xs font-semibold text-primary"
                     >
                       로그인 후 채팅
                     </button>
@@ -512,31 +534,31 @@ export default function GuideDetailPage({
                 </div>
               </div>
             </div>
-            <div className="border-t border-[#ffe1ed] p-5">
+            <div className="border-t border-line p-5">
               <MarkdownPreview markdown={guide.markdown} />
               {errorMessage && (
-                <p className="mt-4 rounded-2xl bg-[#fff0f7] px-4 py-3 text-sm font-bold text-[#a76886]">
+                <p className="mt-4 rounded-lg bg-tint px-4 py-3 text-sm font-medium text-muted">
                   {errorMessage}
                 </p>
               )}
             </div>
           </article>
 
-          <section className="overflow-hidden rounded-[1.75rem] border border-white/75 bg-white/94 shadow-[0_18px_46px_rgba(205,79,134,0.12)] ring-1 ring-[#f8dce8]/55">
-            <div className="border-b border-[#ffe1ed] px-5 py-4">
-              <h2 className="text-lg font-black">댓글</h2>
+          <section className="overflow-hidden rounded-xl border border-line bg-white">
+            <div className="border-b border-line px-5 py-4">
+              <h2 className="text-lg font-bold">댓글</h2>
             </div>
             <div className="flex flex-col gap-3 px-5 py-4">
               {comments.length > 0 ? (
                 comments.map((item) => (
-                  <div key={item.id} className="rounded-[1.25rem] bg-[#fff7fb] p-4">
+                  <div key={item.id} className="rounded-lg bg-subtle p-4">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-black">{item.author.name}</span>
-                      <span className="text-[10px] font-bold text-[#a76886]">
+                      <span className="font-bold">{item.author.name}</span>
+                      <span className="text-[10px] font-medium text-muted">
                         {formatDateTime(item.createdAt)}
                       </span>
                     </div>
-                    <p className="mt-2 whitespace-pre-wrap text-sm font-bold leading-6 text-[#a76886]">
+                    <p className="mt-2 whitespace-pre-wrap text-sm font-medium leading-6 text-muted">
                       {item.content}
                     </p>
                     <div className="mt-3 flex items-center gap-2">
@@ -544,7 +566,7 @@ export default function GuideDetailPage({
                         type="button"
                         onClick={() => reactToComment(item.id, "like")}
                         disabled={pendingCommentReactionId === item.id}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-[#ffd1e3] bg-white/80 px-3 py-1.5 text-xs font-black text-[#e75491] transition-colors hover:bg-[#fff0f7] disabled:cursor-not-allowed disabled:opacity-55"
+                        className="inline-flex items-center gap-1.5 rounded-md border border-line bg-white px-3 py-1.5 text-xs font-semibold text-primary transition-colors hover:bg-tint disabled:cursor-not-allowed disabled:opacity-55"
                         aria-label="댓글 좋아요"
                       >
                         <ThumbsUp className="h-3.5 w-3.5" />
@@ -554,7 +576,7 @@ export default function GuideDetailPage({
                         type="button"
                         onClick={() => reactToComment(item.id, "dislike")}
                         disabled={pendingCommentReactionId === item.id}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-[#f3d3de] bg-white/70 px-3 py-1.5 text-xs font-black text-[#a76886] transition-colors hover:bg-[#fff0f7] hover:text-[#e75491] disabled:cursor-not-allowed disabled:opacity-55"
+                        className="inline-flex items-center gap-1.5 rounded-md border border-line bg-white px-3 py-1.5 text-xs font-semibold text-muted transition-colors hover:bg-tint hover:text-primary disabled:cursor-not-allowed disabled:opacity-55"
                         aria-label="댓글 싫어요"
                       >
                         <ThumbsDown className="h-3.5 w-3.5" />
@@ -564,12 +586,12 @@ export default function GuideDetailPage({
                   </div>
                 ))
               ) : (
-                <div className="py-8 text-center text-sm font-bold text-[#a76886]">
+                <div className="py-8 text-center text-sm font-medium text-muted">
                   아직 댓글이 없습니다.
                 </div>
               )}
             </div>
-            <div className="border-t border-[#ffe1ed] p-4">
+            <div className="border-t border-line p-4">
               {user ? (
                 <div className="flex gap-2">
                   <input
@@ -593,13 +615,13 @@ export default function GuideDetailPage({
                     }}
                     placeholder="댓글 입력"
                     disabled={isSubmittingComment}
-                    className="min-w-0 flex-1 rounded-full border border-[#ffd1e3] bg-[#fffafd] px-4 text-sm font-bold text-[#69324b] outline-none placeholder:text-[#bd7b98]"
+                    className="min-w-0 flex-1 rounded-md border border-line bg-subtle px-4 text-sm font-medium text-ink outline-none placeholder:text-faint"
                   />
                   <button
                     type="button"
                     onClick={submitComment}
                     disabled={isSubmittingComment || !comment.trim()}
-                    className="flex h-10 w-10 items-center justify-center rounded-full bg-[#f45f9c] text-white disabled:bg-[#f4b6cf]"
+                    className="flex h-10 w-10 items-center justify-center rounded-full bg-primary text-white disabled:bg-primary-line"
                   >
                     <Send className="h-4 w-4" />
                   </button>
@@ -608,7 +630,7 @@ export default function GuideDetailPage({
                 <button
                   type="button"
                   onClick={() => setIsLoginOpen(true)}
-                  className="w-full rounded-full bg-[#f45f9c] px-5 py-3 text-sm font-black text-white"
+                  className="w-full rounded-md bg-primary px-5 py-3 text-sm font-semibold text-white"
                 >
                   로그인 후 댓글 작성
                 </button>
@@ -619,12 +641,12 @@ export default function GuideDetailPage({
 
         <aside className="flex flex-col gap-4">
           {chatRoom && user && (
-            <section className="overflow-hidden rounded-[1.75rem] border border-white/75 bg-white/94 shadow-[0_18px_46px_rgba(205,79,134,0.12)] ring-1 ring-[#f8dce8]/55">
-              <div className="flex items-center justify-between gap-3 border-b border-[#ffe1ed] px-5 py-4">
+            <section className="overflow-hidden rounded-xl border border-line bg-white">
+              <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
                 <div>
-                  <h2 className="text-lg font-black">채팅</h2>
+                  <h2 className="text-lg font-bold">채팅</h2>
                   {chatRoom.blocked && (
-                    <p className="mt-1 text-xs font-black text-[#e75491]">
+                    <p className="mt-1 text-xs font-semibold text-primary">
                       차단된 대화입니다.
                     </p>
                   )}
@@ -633,13 +655,19 @@ export default function GuideDetailPage({
                   type="button"
                   onClick={blockChat}
                   disabled={chatRoom.blocked || isBlockingChat}
-                  className="rounded-full border border-[#ffd1e3] bg-[#fff0f7] p-2 text-[#e75491] transition-colors hover:bg-[#ffe0ee] disabled:cursor-not-allowed disabled:opacity-45"
+                  className="rounded-md border border-line bg-tint p-2 text-primary transition-colors hover:bg-tint-strong disabled:cursor-not-allowed disabled:opacity-45"
                   aria-label="채팅방 차단"
                 >
                   <Ban className="h-4 w-4" />
                 </button>
               </div>
-              <div className="flex max-h-80 flex-col gap-3 overflow-y-auto bg-[#fffafd] px-5 py-4">
+              <div ref={chatScrollRef} className="flex max-h-80 flex-col gap-3 overflow-y-auto bg-subtle px-5 py-4">
+                {chatRoom.hasMore && (
+                  <button type="button" onClick={loadOlderChat} disabled={loadingOlderChat}
+                    className="shrink-0 rounded-md border border-line p-2 text-sm text-primary disabled:opacity-50">
+                    {loadingOlderChat ? "불러오는 중…" : "이전 대화 더 보기"}
+                  </button>
+                )}
                 {chatRoom.messages.length > 0 ? (
                   chatRoom.messages.map((message) => {
                     const isMine = message.sender.id === user.id;
@@ -652,15 +680,15 @@ export default function GuideDetailPage({
                         }`}
                       >
                         {isMine && message.read === false && (
-                          <span className="mb-2 text-[10px] font-black leading-none text-[#e75491]">
+                          <span className="mb-2 text-[10px] font-semibold leading-none text-primary">
                             1
                           </span>
                         )}
                         <div
-                          className={`max-w-[85%] rounded-[1.25rem] px-4 py-2 text-sm font-bold ${
+                          className={`max-w-[85%] rounded-lg px-4 py-2 text-sm font-medium ${
                             isMine
-                              ? "bg-[#f45f9c] text-white"
-                              : "bg-[#fff0f7] text-[#69324b]"
+                              ? "bg-primary text-white"
+                              : "bg-tint text-ink"
                           }`}
                         >
                           {message.content}
@@ -669,13 +697,13 @@ export default function GuideDetailPage({
                     );
                   })
                 ) : (
-                  <div className="py-8 text-center text-sm font-bold text-[#a76886]">
+                  <div className="py-8 text-center text-sm font-medium text-muted">
                     아직 메시지가 없습니다.
                   </div>
                 )}
                 <div ref={chatMessagesEndRef} />
               </div>
-              <div className="flex gap-2 border-t border-[#ffe1ed] p-4">
+              <div className="flex gap-2 border-t border-line p-4">
                 <input
                   value={chatMessage}
                   onChange={(event) => setChatMessage(event.target.value)}
@@ -703,13 +731,13 @@ export default function GuideDetailPage({
                         ? "메시지 입력"
                         : "채팅 서버 연결 중"
                   }
-                  className="min-w-0 flex-1 rounded-full border border-[#ffd1e3] bg-[#fffafd] px-4 text-sm font-bold outline-none disabled:bg-[#fff0f7] disabled:text-[#bd7b98]"
+                  className="min-w-0 flex-1 rounded-md border border-line bg-subtle px-4 text-sm font-medium outline-none disabled:bg-tint disabled:text-faint"
                 />
                 <button
                   type="button"
                   onClick={sendChat}
                   disabled={isSendingChat || chatRoom.blocked || !isSocketConnected}
-                  className="flex h-10 w-10 items-center justify-center rounded-full bg-[#f45f9c] text-white disabled:bg-[#f4b6cf]"
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-primary text-white disabled:bg-primary-line"
                 >
                   {isSendingChat ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                 </button>

@@ -9,12 +9,14 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.ArrayList;
-import java.util.List;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 @Service
@@ -71,7 +73,7 @@ public class PythonService {
             }
         }
 
-        List<Integer> scores = predictScoresViaHttpSequential(features, participantDtos);
+        List<Integer> scores = predictScoresViaHttp(features, participantDtos);
         log.info(ApiLogSupport.api(
                 "AI 점수 계산",
                 "PythonService.predictScores",
@@ -118,6 +120,65 @@ public class PythonService {
                 kafkaError
         );
     }
+
+    private List<Integer> predictScoresViaHttp(
+            List<Map<String, Object>> features,
+            List<ParticipantDto> participants
+    ) {
+        if (features.size() == 1) {
+            return predictScoresViaHttpSequential(features, participants);
+        }
+
+        try {
+            return toIntegerScores(requestHttpBatchScores(features), participants);
+        } catch (HttpClientErrorException.NotFound | HttpClientErrorException.MethodNotAllowed unsupportedBatch) {
+            return predictScoresViaHttpSequential(features, participants);
+        } catch (RestClientException exception) {
+            log.warn(ApiLogSupport.api(
+                    "AI 점수 계산 요청",
+                    "PythonService.predictScoresViaHttp",
+                    "HTTP 배치 실패",
+                    "count=" + participants.size() + " | fallback=heuristic | reason=" + exception.getMessage()
+            ));
+            return participants.stream().map(this::fallbackScore).toList();
+        }
+    }
+
+    private List<Double> requestHttpBatchScores(List<Map<String, Object>> features) {
+        List<BatchItem> items = new ArrayList<>(features.size());
+        for (int index = 0; index < features.size(); index++) {
+            items.add(new BatchItem(Integer.toString(index), features.get(index)));
+        }
+
+        BatchScore[] response = restTemplate.postForObject(
+                fastApiUrl + "/predict/batch", new BatchRequest(items), BatchScore[].class);
+        if (response == null || response.length != items.size()) {
+            throw new RestClientException("AI 배치 응답 점수 개수가 요청과 다릅니다.");
+        }
+
+        Map<String, Double> scoresById = new HashMap<>();
+        for (BatchScore result : response) {
+            if (result == null || result.itemId() == null || result.score() == null
+                    || !Double.isFinite(result.score())
+                    || scoresById.putIfAbsent(result.itemId(), result.score()) != null) {
+                throw new RestClientException("AI 배치 응답에 유효하지 않은 항목이 있습니다.");
+            }
+        }
+
+        List<Double> scores = new ArrayList<>(items.size());
+        for (BatchItem item : items) {
+            Double score = scoresById.get(item.itemId());
+            if (score == null) {
+                throw new RestClientException("AI 배치 응답에 요청한 참가자의 점수가 없습니다.");
+            }
+            scores.add(score);
+        }
+        return scores;
+    }
+
+    private record BatchItem(String itemId, Map<String, Object> features) {}
+    private record BatchRequest(List<BatchItem> items) {}
+    private record BatchScore(String itemId, Double score) {}
 
     private List<Integer> predictScoresViaHttpSequential(
             List<Map<String, Object>> featuresList,

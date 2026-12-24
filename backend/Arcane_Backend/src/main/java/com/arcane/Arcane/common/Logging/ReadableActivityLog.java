@@ -22,7 +22,8 @@ public final class ReadableActivityLog {
     private static final Set<String> NOISY_ADMIN_URIS = Set.of(
             "/api/v1/admin/logs",
             "/api/v1/admin/dashboard",
-            "/api/v1/admin/server-status"
+            "/api/v1/admin/server-status",
+            "/api/v1/admin/service-readiness"
     );
 
     private ReadableActivityLog() {
@@ -39,9 +40,23 @@ public final class ReadableActivityLog {
         return sanitize(describe(uri, request.getMethod(), query, riotId, actor, failed, rateLimited));
     }
 
-    public static Optional<Map<String, Object>> parse(String line, String source) {
+    public static Optional<Entry> parse(String line, String source) {
         if ("worker".equalsIgnoreCase(source) || line.contains("[WORKER]")) {
             return parseWorker(line, source);
+        }
+
+        if ("gateway".equals(source)) {
+            Map<String, String> fields = fields(line);
+            Integer status = parseInteger(fields.get("status")).orElse(null);
+            if (status == null) {
+                return Optional.empty();
+            }
+            return Optional.of(new Entry(
+                    extract(TIMESTAMP_PATTERN, line).orElse(null),
+                    extract(LEVEL_PATTERN, line).orElse("INFO"), "Riot 전적 요청",
+                    "Gateway " + fields.getOrDefault("operation", "match") + " 응답",
+                    "호출 경로 " + fields.getOrDefault("lane", "-"),
+                    status, parseLong(fields.get("elapsedMs")).orElse(null), null, null, source));
         }
 
         Map<String, String> fields = fields(line);
@@ -63,27 +78,18 @@ public final class ReadableActivityLog {
         String actor = actorLabel(fields.get("user"));
         String activity = blankToNull(fields.get("activity"));
 
-        Map<String, Object> entry = new LinkedHashMap<>();
-        entry.put("occurredAt", extract(TIMESTAMP_PATTERN, line).orElse(null));
-        entry.put("level", extract(LEVEL_PATTERN, line).orElse(failed ? "ERROR" : "INFO"));
-        entry.put("category", category(uri));
-        entry.put(
-                "message",
+        return Optional.of(new Entry(
+                extract(TIMESTAMP_PATTERN, line).orElse(null),
+                extract(LEVEL_PATTERN, line).orElse(failed ? "ERROR" : "INFO"),
+                category(uri),
                 activity == null
                         ? describe(uri, fields.get("method"), fields.get("query"), riotId, actor, failed, rateLimited)
-                        : sanitize(activity)
-        );
-        entry.put("detail", detail(uri, fields, message));
-        entry.put("status", status);
-        entry.put("elapsedMs", elapsedMs);
-        entry.put("user", blankToNull(fields.get("user")));
-        entry.put("traceId", extract(TRACE_PATTERN, line).orElse(null));
-        entry.put("source", source);
-
-        return Optional.of(entry);
+                        : sanitize(activity),
+                detail(uri, fields, message), status, elapsedMs, blankToNull(fields.get("user")),
+                extract(TRACE_PATTERN, line).orElse(null), source));
     }
 
-    private static Optional<Map<String, Object>> parseWorker(String line, String source) {
+    private static Optional<Entry> parseWorker(String line, String source) {
         Matcher matcher = WORKER_PATTERN.matcher(line);
         if (!matcher.find()) {
             return Optional.empty();
@@ -104,18 +110,11 @@ public final class ReadableActivityLog {
         Map<String, String> workerFields = fields(payload);
         String operation = workerOperation(task);
 
-        Map<String, Object> entry = new LinkedHashMap<>();
-        entry.put("occurredAt", extract(TIMESTAMP_PATTERN, line).orElse(null));
-        entry.put("level", workerLevel(level, statusLabel, failed, rateLimited));
-        entry.put("category", operation);
-        entry.put("message", workerMessage(operation, statusLabel, failed, rateLimited));
-        entry.put("detail", workerDetail(workerFields));
-        entry.put("status", null);
-        entry.put("elapsedMs", workerElapsedMs(workerFields));
-        entry.put("user", null);
-        entry.put("traceId", workerTraceId(line, workerFields));
-        entry.put("source", blankToNull(source) == null ? "worker" : source);
-        return Optional.of(entry);
+        return Optional.of(new Entry(extract(TIMESTAMP_PATTERN, line).orElse(null),
+                workerLevel(level, statusLabel, failed, rateLimited), operation,
+                workerMessage(operation, statusLabel, failed, rateLimited), workerDetail(workerFields),
+                null, workerElapsedMs(workerFields), null, workerTraceId(line, workerFields),
+                blankToNull(source) == null ? "worker" : source));
     }
 
     private static boolean shouldExposeWorkerActivity(
@@ -530,6 +529,9 @@ public final class ReadableActivityLog {
         }
         return value.trim();
     }
+
+    public record Entry(String occurredAt, String level, String category, String message, String detail,
+                        Integer status, Long elapsedMs, String user, String traceId, String source) {}
 
     private record ActionPhrase(String success, String failureStem) {
     }

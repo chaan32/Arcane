@@ -28,7 +28,6 @@ export interface GuidePost {
   createdAt: string;
   updatedAt: string;
   viewCount: number;
-  commentCount: number;
 }
 
 export interface GuideComment {
@@ -50,7 +49,19 @@ export interface ChatMessage {
   read?: boolean;
 }
 
+export interface ChatReadReceipt {
+  roomId: string;
+  readerId: string;
+  throughMessageId: string;
+  unreadCount: number;
+}
+
 export interface ChatRoom {
+  readThroughByUser?: Record<string, string>;
+  historyLoaded?: boolean;
+  hasMore?: boolean;
+  nextBeforeId?: string | null;
+  unreadCount?: number | null;
   id: string;
   guideId: string;
   guideTitle: string;

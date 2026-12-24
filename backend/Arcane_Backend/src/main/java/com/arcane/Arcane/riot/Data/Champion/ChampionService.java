@@ -164,10 +164,18 @@ public class ChampionService {
     public Optional<Champion> getChampionById(Long id){
         return championRepository.findById(id);
     }
+    public java.util.Map<Long, Champion> getChampionsByIds(java.util.Collection<Long> ids) {
+        java.util.Map<Long, Champion> result = new java.util.HashMap<>();
+        championRepository.findAllById(ids.stream().distinct().toList()).forEach(champion -> result.put(champion.getId(), champion));
+        return result;
+    }
+    // spells, skins는 지연 로딩이라 DTO로 옮기는 동안 세션이 열려 있어야 한다(open-in-view: false)
+    @Transactional(readOnly = true)
     public ChampionReturnDto getChampionInfoDto(Long id){
         Champion champion = getChampionById(id).orElseThrow();
         return new ChampionReturnDto(champion);
     }
+    @Transactional(readOnly = true)
     public ChampionReturnDto getChampionInfoDtoByName(String nameEn){
         Champion byNameEn = championRepository.findByNameEn(nameEn).orElseThrow();
         return new ChampionReturnDto(byNameEn);

@@ -7,6 +7,7 @@ import com.arcane.Arcane.common.Kafka.dto.ChampionAnalysisRequestedEvent;
 import com.arcane.Arcane.common.Logging.TraceIds;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
@@ -16,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class ChampionAnalysisJobStatusService {
     private static final int MAX_RECENT_JOBS = 20;
+    private static final Duration PROGRESS_TIMEOUT = Duration.ofMinutes(15);
 
     private final Map<String, ChampionAnalysisJobStatus> jobs = new ConcurrentHashMap<>();
 
@@ -39,7 +41,8 @@ public class ChampionAnalysisJobStatusService {
                 0,
                 null,
                 event.sourceCollection(),
-                event.queueId()
+                event.queueId(),
+                now
         ));
     }
 
@@ -64,31 +67,38 @@ public class ChampionAnalysisJobStatusService {
                     current == null ? 0 : current.totalChampions(),
                     current == null ? null : current.patchVersion(),
                     current == null ? null : current.sourceCollection(),
-                    current == null ? null : current.queueId()
+                    current == null ? null : current.queueId(),
+                    now
             );
         });
     }
 
     public void markProgress(ChampionAnalysisProgressEvent event) {
-        jobs.compute(event.jobId(), (key, current) -> new ChampionAnalysisJobStatus(
-                event.jobId(),
-                safeText(event.status(), "RUNNING"),
-                current == null ? null : current.requestedBy(),
-                current == null ? null : current.requestedAt(),
-                null,
-                null,
-                safeText(event.message(), "챔피언 분석 진행 중"),
-                TraceIds.normalize(event.traceId()),
-                event.snapshotId(),
-                clampProgress(event.progressPercent()),
-                safeText(event.phase(), "RUNNING"),
-                safeInt(event.totalParticipants()),
-                safeInt(event.totalMatches()),
-                safeInt(event.totalChampions()),
-                event.patchVersion(),
-                current == null ? null : current.sourceCollection(),
-                current == null ? null : current.queueId()
-        ));
+        jobs.compute(event.jobId(), (key, current) -> {
+            if (current != null && (current.completedAt() != null || current.failedAt() != null)) {
+                return current;
+            }
+            return new ChampionAnalysisJobStatus(
+                    event.jobId(),
+                    "RUNNING",
+                    current == null ? null : current.requestedBy(),
+                    current == null ? null : current.requestedAt(),
+                    null,
+                    null,
+                    safeText(event.message(), "챔피언 분석 진행 중"),
+                    TraceIds.normalize(event.traceId()),
+                    event.snapshotId(),
+                    clampProgress(event.progressPercent()),
+                    safeText(event.phase(), "RUNNING"),
+                    safeInt(event.totalParticipants()),
+                    safeInt(event.totalMatches()),
+                    safeInt(event.totalChampions()),
+                    event.patchVersion(),
+                    current == null ? null : current.sourceCollection(),
+                    current == null ? null : current.queueId(),
+                    LocalDateTime.now()
+            );
+        });
     }
 
     public void markCompleted(ChampionAnalysisCompletedEvent event) {
@@ -109,7 +119,8 @@ public class ChampionAnalysisJobStatusService {
                 safeInt(event.totalChampions()),
                 event.patchVersion(),
                 current == null ? null : current.sourceCollection(),
-                current == null ? null : current.queueId()
+                current == null ? null : current.queueId(),
+                LocalDateTime.now()
         ));
     }
 
@@ -121,7 +132,7 @@ public class ChampionAnalysisJobStatusService {
                 current == null ? null : current.requestedAt(),
                 null,
                 LocalDateTime.now(),
-                event.reason(),
+                safeText(event.reason(), "챔피언 분석에 실패했습니다. Worker 로그를 확인해 주세요."),
                 TraceIds.normalize(event.traceId()),
                 current == null ? null : current.snapshotId(),
                 current == null ? 0 : current.progressPercent(),
@@ -131,12 +142,18 @@ public class ChampionAnalysisJobStatusService {
                 current == null ? 0 : current.totalChampions(),
                 current == null ? null : current.patchVersion(),
                 current == null ? null : current.sourceCollection(),
-                current == null ? null : current.queueId()
+                current == null ? null : current.queueId(),
+                LocalDateTime.now()
         ));
     }
 
     public List<ChampionAnalysisJobStatus> recentJobs() {
+        return recentJobs(LocalDateTime.now());
+    }
+
+    List<ChampionAnalysisJobStatus> recentJobs(LocalDateTime now) {
         return jobs.values().stream()
+                .map(job -> job.withTimeout(now))
                 .sorted(Comparator.comparing(
                         ChampionAnalysisJobStatus::lastChangedAt,
                         Comparator.nullsLast(Comparator.reverseOrder())
@@ -181,8 +198,25 @@ public class ChampionAnalysisJobStatusService {
             Integer totalChampions,
             String patchVersion,
             String sourceCollection,
-            Integer queueId
+            Integer queueId,
+            LocalDateTime updatedAt
     ) {
+        private ChampionAnalysisJobStatus withTimeout(LocalDateTime now) {
+            if (!"PUBLISHED".equals(status) && !"RUNNING".equals(status)) {
+                return this;
+            }
+            LocalDateTime deadline = updatedAt.plus(PROGRESS_TIMEOUT);
+            if (now.isBefore(deadline)) {
+                return this;
+            }
+            return new ChampionAnalysisJobStatus(
+                    jobId, "FAILED", requestedBy, requestedAt, null, deadline,
+                    "15분 동안 Worker 상태 갱신이 없어 분석이 중단된 것으로 표시했습니다. Worker 로그를 확인해 주세요.",
+                    traceId, snapshotId, progressPercent, "TIMED_OUT", totalParticipants, totalMatches,
+                    totalChampions, patchVersion, sourceCollection, queueId, updatedAt
+            );
+        }
+
         public LocalDateTime lastChangedAt() {
             if (completedAt != null) {
                 return completedAt;

@@ -6,7 +6,7 @@ import com.arcane.Arcane.common.Exception.Normal.CannotFoundGuide;
 import com.arcane.Arcane.common.Logging.ApiLogSupport;
 import com.arcane.Arcane.web.Guide.domain.Guide;
 import com.arcane.Arcane.web.Guide.dto.GuideDto;
-import com.arcane.Arcane.web.Guide.repository.GuideRepository;
+import com.arcane.Arcane.web.Guide.repository.GuideDao;
 import com.arcane.Arcane.riot.Data.Champion.Champion;
 import com.arcane.Arcane.web.User.domain.User;
 import lombok.RequiredArgsConstructor;
@@ -23,10 +23,10 @@ import java.util.Optional;
 @Slf4j
 public class GuideService {
 
-    private final GuideRepository guideRepository;
+    private final GuideDao guideDao;
 
     // 공략 저장
-    public Guide save(GuideDto.GuideRequest dto, User author, Champion champion) {
+    public GuideDto.GuideUploadResponseDto save(GuideDto.GuideRequest dto, User author, Champion champion) {
         log.info(
                 ApiLogSupport.BUSINESS_FLOW,
                 "guide",
@@ -34,14 +34,7 @@ public class GuideService {
                 "START",
                 "title=" + dto.getTitle() + ", contentLength=" + contentLength(dto) + ", authorId=" + author.getId() + ", champion=" + champion.getNameKo()
         );
-        Guide guide = new Guide(
-                dto.getTitle(),
-                dto.getContent(),
-                champion,
-                author
-        );
-
-        Guide savedGuide = guideRepository.save(guide);
+        Guide savedGuide = guideDao.create(dto.getTitle(), dto.getContent(), champion, author);
         log.info(
                 ApiLogSupport.BUSINESS_FLOW,
                 "guide",
@@ -49,61 +42,34 @@ public class GuideService {
                 "SUCCESS",
                 "guideId=" + savedGuide.getId() + ", authorId=" + author.getId()
         );
-        return savedGuide;
-//        return guide;
+        return new GuideDto.GuideUploadResponseDto(savedGuide);
     }
 
-    // 전체 조회
-    public List<Guide> findAll() {
-        List<Guide> guides = guideRepository.findAllByOrderByUpdatedAtDesc();
-        log.info(
-                ApiLogSupport.BUSINESS_FLOW,
-                "guide",
-                "findAll",
-                "SUCCESS",
-                "count=" + guides.size()
-        );
-        return guides;
+    @Transactional(readOnly = true)
+    public Optional<Guide> findById(Long id) {
+        return guideDao.find(id);
     }
 
-    // 단일 조회
-    // 수정 사항 *) view를 여기서 호출하지 않기로 함
-    public Optional<Guide> findById(Long id) throws CannotFoundGuide {
-//        Guide guide = guideRepository.findById(id)
-//                .orElseThrow(() -> new CannotFoundGuide("해당 공략이 존재하지 않습니다."));
-//        guide.view();
-//        return guide;
-
-        Optional<Guide> guide = guideRepository.findById(id);
-        log.info(
-                ApiLogSupport.BUSINESS_FLOW,
-                "guide",
-                "findById",
-                guide.isPresent() ? "SUCCESS" : "NOT_FOUND",
-                "guideId=" + id
-        );
-        return guide;
+    @Transactional(readOnly = true)
+    public List<GuideDto.GuideListResponseDto> list(Long championId) {
+        return listResponses(guideDao.list(championId));
     }
-    public List<Guide> findByChampion(Champion champion) {
-        List<Guide> guides = guideRepository.findByChampion(champion);
-        log.info(
-                ApiLogSupport.BUSINESS_FLOW,
-                "guide",
-                "findByChampion",
-                "SUCCESS",
-                "champion=" + champion.getNameKo() + ", count=" + guides.size()
-        );
-        return guides;
+
+    public GuideDto.GuideResponseDto getDetail(Long id) throws CannotFoundGuide {
+        if (guideDao.incrementViews(id) == 0) {
+            throw new CannotFoundGuide("해당 공략 정보를 찾을 수 없습니다.");
+        }
+        return detail(guideDao.find(id).orElseThrow(() -> new CannotFoundGuide("해당 공략 정보를 찾을 수 없습니다.")));
     }
 
     // 수정
     // 수정 사항 4) edit 메소드 안에서 해당 유저가 작성한 게 맞는지 판별 후에 수정 하기
-    public Guide edit(Long id, GuideDto.GuideRequest dto, User author) throws CannotFoundGuide {
-        Guide guide = guideRepository.findById(id)
+    public GuideDto.GuideResponseDto edit(Long id, GuideDto.GuideRequest dto, User author) throws CannotFoundGuide {
+        Guide guide = guideDao.lock(id)
                 .orElseThrow(() -> new CannotFoundGuide("해당 공략이 존재하지 않습니다."));
 
         if (isAuthor(guide, author)) {
-            guide.update(dto.getTitle(), dto.getContent());
+            guideDao.replace(guide, dto.getTitle(), dto.getContent());
         }
         else {
             log.warn(
@@ -123,17 +89,17 @@ public class GuideService {
                 "SUCCESS",
                 "guideId=" + id + ", authorId=" + author.getId() + ", contentLength=" + contentLength(dto)
         );
-        return guide;
+        return detail(guide);
     }
 
     // 삭제
     // 수정 사항 6) delete 메소드 안에서 해당 유저가 작성한 게 맞는지 판별 후에 삭제 하기
     public void deleteById(Long id, User author) throws CannotFoundGuide {
-        Guide guide = findById(id)
-                .orElseThrow(()-> new CannotFoundGuide("해당 공략 정보를 찾을 수 없습니다."));
+        Guide guide = guideDao.lock(id)
+                .orElseThrow(() -> new CannotFoundGuide("해당 공략 정보를 찾을 수 없습니다."));
 
         if (isAuthor(guide, author)) {
-            guideRepository.deleteById(id);
+            guideDao.delete(guide);
         }
         else {
             log.warn(
@@ -155,27 +121,40 @@ public class GuideService {
         );
     }
 
-    // 좋아요
-    public void addLikeById(Long id) {
-        guideRepository.findById(id).ifPresent(Guide::like);
-        log.info(ApiLogSupport.BUSINESS_FLOW, "guide", "like", "SUCCESS", "guideId=" + id);
+    public void react(Long id, boolean like) {
+        if (guideDao.incrementReaction(id, like) == 0) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.NOT_FOUND, "해당 공략을 찾을 수 없습니다.");
+        }
     }
 
-    //싫어요
-    public void addDislikeById(Long id) {
-        guideRepository.findById(id).ifPresent(Guide::dislike);
-        log.info(ApiLogSupport.BUSINESS_FLOW, "guide", "dislike", "SUCCESS", "guideId=" + id);
+    private GuideDto.GuideResponseDto detail(Guide guide) {
+        var stored = guideDao.load(guide);
+        return new GuideDto.GuideResponseDto(stored.guide(), stored.body());
     }
 
-    // 조회수 증가
-    // 수정 사항 7) 찾을 때 이 메소드 호출해서 조회수 올리기 -> 수정 전에는 해당 메소드가 사용되지 않았음 -> 그냥 객체의 view() 메소드 이용하면 됨 JPA로 해당 객체의 값을 변경하면 알아서 반영됨
-    public void addViews(Guide guide){
-        guide.view();
-        log.info(ApiLogSupport.BUSINESS_FLOW, "guide", "view", "SUCCESS", "guideId=" + guide.getId());
+    @Transactional(readOnly = true)
+    public GuideDto.GuidePageResponse listPage(Long championId, int page, int size) {
+        var result = guideDao.page(championId, page, size);
+        return new GuideDto.GuidePageResponse(
+                listResponses(result.getContent()), page, size, result.getTotalElements(), result.hasNext());
+    }
+
+    @Transactional(readOnly = true)
+    public List<GuideDto.GuideListResponseDto> listResponses(List<Guide> guides) {
+        var summaries = guideDao.summaries(guides);
+        return guides.stream()
+                .map(guide -> new GuideDto.GuideListResponseDto(guide, summaries.get(guide.getId())))
+                .toList();
+    }
+
+    public GuideDto.GuideContentMigrationResponse migrateLegacyContent(int requestedLimit) {
+        var result = guideDao.migrate(Math.max(1, Math.min(100, requestedLimit)));
+        return new GuideDto.GuideContentMigrationResponse(result.migrated(), result.remaining());
     }
 
     private boolean isAuthor(Guide guide, User author) {
-        return guide.getAuthor().equals(author);
+        return author.getId() != null && author.getId().equals(guide.getAuthor().getId());
     }
 
     private int contentLength(GuideDto.GuideRequest dto) {

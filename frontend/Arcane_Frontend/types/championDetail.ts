@@ -13,7 +13,7 @@ export interface ChampionDetailChampInfo {
   championNameEn: string;
   championImageFull?: string;
   version?: string | null;
-  tier: number;
+  tier: number | null;
   winRate: number;
   pickRate: number;
   banRate: number;

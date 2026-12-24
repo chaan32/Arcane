@@ -1,7 +1,7 @@
 import { Client } from "@stomp/stompjs";
 import { API_URL } from "@/constants/api";
-import { signOutForAuthError } from "@/lib/mockAuth";
-import type { AuthUser, ChatMessage, ChatRoom } from "@/types/community";
+import { signOutForAuthError } from "@/lib/auth";
+import type { AuthUser, ChatMessage, ChatRoom, ChatReadReceipt } from "@/types/community";
 
 type BackendUserBrief = {
   id: number | string;
@@ -19,6 +19,10 @@ type BackendChatMessage = {
 };
 
 type BackendChatRoom = {
+  historyLoaded?: boolean;
+  hasMore?: boolean;
+  nextBeforeId?: number | string | null;
+  unreadCount?: number | null;
   id: number | string;
   guideId: number | string;
   guideTitle: string;
@@ -30,6 +34,7 @@ type BackendChatRoom = {
 };
 
 export type ChatSocketPayload =
+  | { kind: "read"; receipt: ChatReadReceipt }
   | { kind: "message"; message: ChatMessage }
   | { kind: "room"; room: ChatRoom };
 
@@ -42,7 +47,7 @@ type CreateChatStompClientOptions = {
 
 const CHAT_SOCKET_PATH = "/ws/chat";
 
-const toSocketUrl = () => {
+export const getStompSocketUrl = () => {
   const baseUrl = API_URL.replace(/\/$/, "");
   const socketBaseUrl = baseUrl.replace(/^https?:/, (protocol) =>
     protocol === "https:" ? "wss:" : "ws:"
@@ -76,6 +81,10 @@ const toChatRoom = (room: BackendChatRoom): ChatRoom => ({
   blocked: Boolean(room.blocked),
   blockedBy: room.blockedBy ? toAuthUser(room.blockedBy) : undefined,
   updatedAt: room.updatedAt,
+  historyLoaded: room.historyLoaded ?? true,
+  hasMore: room.hasMore ?? false,
+  nextBeforeId: room.nextBeforeId == null ? null : String(room.nextBeforeId),
+  unreadCount: room.unreadCount,
 });
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -111,6 +120,12 @@ export const parseChatSocketPayload = (body: string): ChatSocketPayload | null =
   try {
     const parsedBody: unknown = JSON.parse(body);
 
+    if (isObject(parsedBody) && parsedBody.type === "read" && parsedBody.roomId != null &&
+        parsedBody.readerId != null && parsedBody.throughMessageId != null && typeof parsedBody.unreadCount === "number") {
+      return { kind: "read", receipt: { roomId: String(parsedBody.roomId), readerId: String(parsedBody.readerId),
+        throughMessageId: String(parsedBody.throughMessageId), unreadCount: parsedBody.unreadCount } };
+    }
+
     if (isBackendRoom(parsedBody)) {
       return { kind: "room", room: toChatRoom(parsedBody) };
     }
@@ -132,7 +147,7 @@ export const createChatStompClient = ({
   onError,
 }: CreateChatStompClientOptions) =>
   new Client({
-    brokerURL: toSocketUrl(),
+    brokerURL: getStompSocketUrl(),
     connectHeaders: {
       Authorization: `Bearer ${token}`,
     },

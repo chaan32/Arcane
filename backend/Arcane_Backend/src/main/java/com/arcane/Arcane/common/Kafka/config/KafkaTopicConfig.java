@@ -10,6 +10,13 @@ import org.springframework.kafka.config.TopicBuilder;
 public class KafkaTopicConfig {
 
     @Bean
+    public NewTopic matchRefreshRequestedTopic(
+            @Value("${arcane.kafka.topics.match-refresh-requested:arcane.match.refresh.requested}") String topic
+    ) {
+        return TopicBuilder.name(topic).partitions(3).replicas(1).build();
+    }
+
+    @Bean
     public NewTopic rankingUpdateRequestedTopic(
             @Value("${arcane.kafka.topics.ranking-update-requested}") String topic
     ) {

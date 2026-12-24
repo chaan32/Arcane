@@ -18,6 +18,7 @@ import com.arcane.worker.kafka.event.dto.ChampionAnalysisRequestedEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -46,7 +47,19 @@ public class ChampionAnalysisService {
     private static final String DEFAULT_SOURCE_COLLECTION = "riot_match_participant_raw";
     private static final int DEFAULT_QUEUE_ID = 420;
     private static final int WIN_RATE_SMOOTHING_GAMES = 30;
+    // 이보다 적게 플레이된 챔피언은 우연의 영향이 커서 티어를 매기지 않는다 (tier = null)
+    private static final int MIN_TIER_GAMES = 30;
+
     private static final long RECENT_WINDOW_MILLIS = TimeUnit.DAYS.toMillis(7);
+    private static final int CURSOR_BATCH_SIZE = 500;
+    private static final long PROGRESS_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(15);
+    private static final List<String> SUMMARY_FIELDS = List.of("championId", "teamPosition", "gameEndTimestamp");
+    private static final List<String> ANALYSIS_FIELDS = List.of(
+            "matchId", "gameVersion", "teamId", "win", "kills", "deaths", "assists", "kda",
+            "totalMinionKills", "totalDamageDealtToChampions", "totalDamageTaken", "visionScore",
+            "item0", "item1", "item2", "item3", "item4", "item5", "summoner1Id", "summoner2Id",
+            "perks.statPerks", "perks.styles.style", "perks.styles.selections.perk"
+    );
     private static final Set<String> VALID_POSITIONS = Set.of("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY");
 
     private final MongoTemplate mongoTemplate;
@@ -87,102 +100,33 @@ public class ChampionAnalysisService {
         );
 
         try {
-            Query query = new Query(Criteria.where("queueId").is(queueId));
-            List<Document> participants = mongoTemplate.find(query, Document.class, sourceCollection)
-                    .stream()
-                    .filter(this::isValidParticipant)
-                    .toList();
+            AnalysisTotals totals = new AnalysisTotals();
+            Runnable readingProgress = () -> reportProgress(
+                    event, progressSink, snapshotId, 10, "SCANNING", "분석 기간 계산 중",
+                    0, 0, 0, "UNKNOWN");
+            long recentCutoff = findRecentCutoff(queueId, sourceCollection, readingProgress);
+            Runnable countingProgress = () -> reportProgress(
+                    event, progressSink, snapshotId, 20, "AGGREGATING", "경기별 통계 집계 중",
+                    totals.participants, totals.matches, totals.championIds.size(), "UNKNOWN");
+            countingProgress.run();
+            collectTotals(queueId, sourceCollection, recentCutoff, totals, countingProgress);
 
-            int totalParticipants = participants.size();
-
-            int totalMatches = distinctMatchCount(participants);
-            int totalChampions = distinctChampionCount(participants);
-            String patchVersion = resolvePatchVersion(participants);
+            int totalParticipants = totals.participants;
+            int totalMatches = totals.matches;
+            int totalChampions = totals.championIds.size();
+            if (totalParticipants == 0) {
+                throw new NoAnalysisDataException();
+            }
+            String patchVersion = totals.patchVersion();
             snapshot.updatePatchVersion(patchVersion);
-            reportProgress(
-                    event,
-                    progressSink,
-                    snapshotId,
-                    20,
-                    "RAW_DATA_LOADED",
-                    "MongoDB 참가자 raw 데이터 로드 완료",
-                    totalParticipants,
-                    totalMatches,
-                    totalChampions,
-                    patchVersion
-            );
 
             List<ChampionPositionStat> positionStats = buildPositionStats(
-                    participants,
-                    snapshotId,
-                    queueId
-            );
-            reportProgress(
-                    event,
-                    progressSink,
-                    snapshotId,
-                    40,
-                    "POSITION_STATS_BUILT",
-                    "포지션별 챔피언 통계 계산 완료",
-                    totalParticipants,
-                    totalMatches,
-                    totalChampions,
-                    patchVersion
-            );
-
+                    totals.positions, totals.gamesByPosition, snapshotId, queueId);
             List<ChampionOptionStat> optionStats = buildOptionStats(
-                    participants,
-                    snapshotId,
-                    queueId
-            );
-            reportProgress(
-                    event,
-                    progressSink,
-                    snapshotId,
-                    60,
-                    "OPTION_STATS_BUILT",
-                    "아이템/소환사 주문 통계 계산 완료",
-                    totalParticipants,
-                    totalMatches,
-                    totalChampions,
-                    patchVersion
-            );
-
-            List<ChampionMatchUpStat> matchUpStats = buildMatchUpStats(
-                    participants,
-                    snapshotId,
-                    queueId
-            );
-            reportProgress(
-                    event,
-                    progressSink,
-                    snapshotId,
-                    75,
-                    "MATCHUP_STATS_BUILT",
-                    "상대 챔피언 통계 계산 완료",
-                    totalParticipants,
-                    totalMatches,
-                    totalChampions,
-                    patchVersion
-            );
-
+                    totals.options, totals.gamesByChampionPosition, snapshotId, queueId);
+            List<ChampionMatchUpStat> matchUpStats = buildMatchUpStats(totals.matchUps, snapshotId, queueId);
             List<ChampionRuneStat> runeStats = buildRuneStats(
-                    participants,
-                    snapshotId,
-                    queueId
-            );
-            reportProgress(
-                    event,
-                    progressSink,
-                    snapshotId,
-                    88,
-                    "RUNE_STATS_BUILT",
-                    "룬 빌드 통계 계산 완료",
-                    totalParticipants,
-                    totalMatches,
-                    totalChampions,
-                    patchVersion
-            );
+                    totals.runes, totals.gamesByChampionPosition, snapshotId, queueId);
 
             reportProgress(
                     event,
@@ -210,19 +154,6 @@ public class ChampionAnalysisService {
 
             snapshot.activate();
             championAnalysisSnapshotRepository.save(snapshot);
-            reportProgress(
-                    event,
-                    progressSink,
-                    snapshotId,
-                    100,
-                    "DONE",
-                    "챔피언 분석 완료",
-                    totalParticipants,
-                    totalMatches,
-                    totalChampions,
-                    patchVersion
-            );
-
             log.info(logMessage(
                     "ChampionAnalysisService.analyze",
                     "완료",
@@ -248,23 +179,7 @@ public class ChampionAnalysisService {
                     patchVersion
             );
 
-        } catch (Exception exception) {
-            snapshot.fail(exception.getMessage());
-            championAnalysisSnapshotRepository.save(snapshot);
-
-            reportProgress(
-                    event,
-                    progressSink,
-                    snapshotId,
-                    0,
-                    "FAILED",
-                    "챔피언 분석 실패: " + exception.getMessage(),
-                    0,
-                    0,
-                    0,
-                    "UNKNOWN"
-            );
-
+        } catch (RuntimeException exception) {
             log.error(logMessage(
                             "ChampionAnalysisService.analyze",
                             "실패",
@@ -276,7 +191,7 @@ public class ChampionAnalysisService {
                     exception
             );
 
-            throw new IllegalStateException("Champion analysis failed.", exception);
+            throw exception;
         }
     }
 
@@ -340,44 +255,139 @@ public class ChampionAnalysisService {
         return WorkerLogSupport.log("챔피언 분석", method, status, detail);
     }
 
-    private List<ChampionPositionStat> buildPositionStats(
-            List<Document> participants,
-            String snapshotId,
-            int queueId
-    ) {
-        Map<String, Integer> totalGamesByPosition = new HashMap<>();
-        Map<ChampionPositionKey, ChampionAggregate> aggregateMap = new HashMap<>();
-        long latestGameEndTimestamp = participants.stream()
-                .mapToLong(participant -> longValue(participant, "gameEndTimestamp"))
-                .max()
-                .orElse(0L);
-        long recentCutoff = Math.max(0L, latestGameEndTimestamp - RECENT_WINDOW_MILLIS);
+    private Query participantQuery(int queueId, List<String> extraFields) {
+        Query query = new Query(Criteria.where("queueId").is(queueId)).cursorBatchSize(CURSOR_BATCH_SIZE);
+        query.fields().exclude("_id");
+        for (String field : SUMMARY_FIELDS) {
+            includeParticipantField(query, field);
+        }
+        for (String field : extraFields) {
+            includeParticipantField(query, field);
+        }
+        return query;
+    }
 
-        for (Document participant : participants) {
+    private void includeParticipantField(Query query, String field) {
+        query.fields().include(field);
+        query.fields().include("participantPayload." + field);
+    }
+
+    private long findRecentCutoff(int queueId, String sourceCollection, Runnable progress) {
+        long latestTimestamp = 0;
+        long lastReport = System.nanoTime();
+        try (var stream = mongoTemplate.stream(participantQuery(queueId, List.of()), Document.class, sourceCollection)) {
+            var cursor = stream.iterator();
+            while (cursor.hasNext()) {
+                Document participant = cursor.next();
+                if (isValidParticipant(participant)) {
+                    latestTimestamp = Math.max(latestTimestamp, longValue(participant, "gameEndTimestamp"));
+                }
+                if (System.nanoTime() - lastReport >= PROGRESS_INTERVAL_NANOS) {
+                    progress.run();
+                    lastReport = System.nanoTime();
+                }
+            }
+        }
+        return Math.max(0L, latestTimestamp - RECENT_WINDOW_MILLIS);
+    }
+
+    private void collectTotals(int queueId, String sourceCollection, long recentCutoff,
+                               AnalysisTotals totals, Runnable progress) {
+        Query query = participantQuery(queueId, ANALYSIS_FIELDS)
+                .with(Sort.by("matchId"))
+                .allowDiskUse(true);
+        List<Document> matchParticipants = new ArrayList<>(10);
+        String currentMatch = null;
+        long lastReport = System.nanoTime();
+
+        try (var stream = mongoTemplate.stream(query, Document.class, sourceCollection)) {
+            var cursor = stream.iterator();
+            while (cursor.hasNext()) {
+                Document participant = cursor.next();
+                if (isValidParticipant(participant)) {
+                    totals.accept(participant, recentCutoff);
+                    String matchId = participant.getString("matchId");
+                    if (matchId != null && !matchId.isBlank()) {
+                        if (!matchId.equals(currentMatch)) {
+                            accumulateMatchUpStats(matchParticipants, totals.matchUps);
+                            matchParticipants.clear();
+                            currentMatch = matchId;
+                            totals.matches++;
+                        }
+                        matchParticipants.add(participant);
+                    }
+                }
+                if (System.nanoTime() - lastReport >= PROGRESS_INTERVAL_NANOS) {
+                    progress.run();
+                    lastReport = System.nanoTime();
+                }
+            }
+        }
+        accumulateMatchUpStats(matchParticipants, totals.matchUps);
+    }
+
+    private class AnalysisTotals {
+        private final Map<String, Integer> gamesByPosition = new HashMap<>();
+        private final Map<ChampionPositionKey, Integer> gamesByChampionPosition = new HashMap<>();
+        private final Map<ChampionPositionKey, ChampionAggregate> positions = new HashMap<>();
+        private final Map<OptionKey, OptionAggregate> options = new HashMap<>();
+        private final Map<MatchUpKey, MatchUpAggregate> matchUps = new HashMap<>();
+        private final Map<RuneKey, RuneAggregate> runes = new HashMap<>();
+        private final Map<String, Integer> versionCounts = new HashMap<>();
+        private final Set<Long> championIds = new HashSet<>();
+        private int participants;
+        private int matches;
+
+        private void accept(Document participant, long recentCutoff) {
             Long championId = longObject(participant, "championId");
             String position = stringValue(participant, "teamPosition");
-            if (championId == null || position == null) {
-                continue;
-            }
-
-            totalGamesByPosition.merge(position, 1, Integer::sum);
             ChampionPositionKey key = new ChampionPositionKey(championId, position);
-            aggregateMap.computeIfAbsent(key, ignored -> new ChampionAggregate(championId, position))
+
+            participants++;
+            championIds.add(championId);
+            gamesByPosition.merge(position, 1, Integer::sum);
+            gamesByChampionPosition.merge(key, 1, Integer::sum);
+            positions.computeIfAbsent(key, ignored -> new ChampionAggregate(championId, position))
                     .accept(participant, recentCutoff);
+            accumulateOptionStats(participant, championId, position, options);
+            accumulateRuneStats(participant, championId, position, runes);
+
+            String version = stringValue(participant, "gameVersion");
+            if (version != null && !version.isBlank()) {
+                versionCounts.merge(version, 1, Integer::sum);
+            }
         }
 
+        private String patchVersion() {
+            return versionCounts.entrySet().stream()
+                    .max(Map.Entry.comparingByValue())
+                    .map(Map.Entry::getKey)
+                    .orElse("UNKNOWN");
+        }
+    }
+
+    private List<ChampionPositionStat> buildPositionStats(
+            Map<ChampionPositionKey, ChampionAggregate> aggregateMap,
+            Map<String, Integer> totalGamesByPosition,
+            String snapshotId, int queueId
+    ) {
         List<ChampionTierCandidate> candidates = aggregateMap.values().stream()
                 .map(aggregate -> aggregate.toCandidate(totalGamesByPosition.getOrDefault(aggregate.position, 0)))
                 .toList();
 
-        Map<String, PositionMaxValues> maxValuesByPosition = findMaxValuesByPosition(candidates);
+        // 한두 판의 극단적인 KDA가 기준값이 되지 않도록 티어 대상만으로 최댓값과 순위를 구한다
+        List<ChampionTierCandidate> ranked = candidates.stream()
+                .filter(candidate -> candidate.games >= MIN_TIER_GAMES)
+                .toList();
+        Map<String, PositionMaxValues> maxValuesByPosition = findMaxValuesByPosition(ranked);
 
         for (ChampionTierCandidate candidate : candidates) {
-            PositionMaxValues maxValues = maxValuesByPosition.get(candidate.position);
+            PositionMaxValues maxValues = maxValuesByPosition.getOrDefault(
+                    candidate.position, new PositionMaxValues());
             candidate.calculateRfmScore(maxValues);
         }
 
-        assignTierByPosition(candidates);
+        assignTierByPosition(ranked);
 
         LocalDateTime now = LocalDateTime.now();
         return candidates.stream()
@@ -385,79 +395,71 @@ public class ChampionAnalysisService {
                 .toList();
     }
 
-    private List<ChampionOptionStat> buildOptionStats(
-            List<Document> participants,
-            String snapshotId,
-            int queueId
-    ) {
-        Map<ChampionPositionKey, Integer> totalGamesByChampionPosition = totalGamesByChampionPosition(participants);
-        Map<OptionKey, OptionAggregate> aggregateMap = new HashMap<>();
-
-        for (Document participant : participants) {
-            Long championId = longObject(participant, "championId");
-            String position = stringValue(participant, "teamPosition");
-            if (championId == null || position == null) {
-                continue;
-            }
-
-            boolean win = booleanValue(participant, "win");
-            Set<Long> itemIds = new HashSet<>();
-            for (int index = 0; index <= 5; index++) {
-                Long itemId = longObject(participant, "item" + index);
-                if (itemId != null && itemId > 0) {
-                    itemIds.add(itemId);
-                }
-            }
-
-            for (Long itemId : itemIds) {
-                OptionKey key = new OptionKey(
-                        championId,
-                        position,
-                        ChampionOptionType.ITEM,
-                        "item:" + itemId
-                );
-                aggregateMap.computeIfAbsent(
-                                key,
-                                ignored -> new OptionAggregate(
-                                        championId,
-                                        position,
-                                        ChampionOptionType.ITEM,
-                                        "item:" + itemId,
-                                        itemId,
-                                        null,
-                                        null
-                                )
-                        )
-                        .accept(win);
-            }
-
-            int spell1Id = intValue(participant, "summoner1Id");
-            int spell2Id = intValue(participant, "summoner2Id");
-            if (spell1Id > 0 && spell2Id > 0) {
-                int firstSpellId = Math.min(spell1Id, spell2Id);
-                int secondSpellId = Math.max(spell1Id, spell2Id);
-                OptionKey key = new OptionKey(
-                        championId,
-                        position,
-                        ChampionOptionType.SPELL,
-                        "spell:" + firstSpellId + ":" + secondSpellId
-                );
-                aggregateMap.computeIfAbsent(
-                                key,
-                                ignored -> new OptionAggregate(
-                                        championId,
-                                        position,
-                                        ChampionOptionType.SPELL,
-                                        "spell:" + firstSpellId + ":" + secondSpellId,
-                                        null,
-                                        firstSpellId,
-                                        secondSpellId
-                                )
-                        )
-                        .accept(win);
+    private void accumulateOptionStats(Document participant, Long championId, String position,
+                                       Map<OptionKey, OptionAggregate> aggregateMap) {
+        boolean win = booleanValue(participant, "win");
+        Set<Long> itemIds = new HashSet<>();
+        for (int index = 0; index <= 5; index++) {
+            Long itemId = longObject(participant, "item" + index);
+            if (itemId != null && itemId > 0) {
+                itemIds.add(itemId);
             }
         }
 
+        for (Long itemId : itemIds) {
+            OptionKey key = new OptionKey(
+                    championId,
+                    position,
+                    ChampionOptionType.ITEM,
+                    "item:" + itemId
+            );
+            aggregateMap.computeIfAbsent(
+                            key,
+                            ignored -> new OptionAggregate(
+                                    championId,
+                                    position,
+                                    ChampionOptionType.ITEM,
+                                    "item:" + itemId,
+                                    itemId,
+                                    null,
+                                    null
+                            )
+                    )
+                    .accept(win);
+        }
+
+        int spell1Id = intValue(participant, "summoner1Id");
+        int spell2Id = intValue(participant, "summoner2Id");
+        if (spell1Id > 0 && spell2Id > 0) {
+            int firstSpellId = Math.min(spell1Id, spell2Id);
+            int secondSpellId = Math.max(spell1Id, spell2Id);
+            OptionKey key = new OptionKey(
+                    championId,
+                    position,
+                    ChampionOptionType.SPELL,
+                    "spell:" + firstSpellId + ":" + secondSpellId
+            );
+            aggregateMap.computeIfAbsent(
+                            key,
+                            ignored -> new OptionAggregate(
+                                    championId,
+                                    position,
+                                    ChampionOptionType.SPELL,
+                                    "spell:" + firstSpellId + ":" + secondSpellId,
+                                    null,
+                                    firstSpellId,
+                                    secondSpellId
+                            )
+                    )
+                    .accept(win);
+        }
+    }
+
+    private List<ChampionOptionStat> buildOptionStats(
+            Map<OptionKey, OptionAggregate> aggregateMap,
+            Map<ChampionPositionKey, Integer> totalGamesByChampionPosition,
+            String snapshotId, int queueId
+    ) {
         LocalDateTime now = LocalDateTime.now();
         return aggregateMap.values().stream()
                 .map(aggregate -> aggregate.toOptionEntity(
@@ -472,83 +474,63 @@ public class ChampionAnalysisService {
                 .toList();
     }
 
-    private List<ChampionMatchUpStat> buildMatchUpStats(
-            List<Document> participants,
-            String snapshotId,
-            int queueId
-    ) {
-        Map<String, List<Document>> participantsByMatchId = new HashMap<>();
-        for (Document participant : participants) {
-            String matchId = stringValue(participant, "matchId");
-            if (matchId == null || matchId.isBlank()) {
+    private void accumulateMatchUpStats(List<Document> matchParticipants,
+                                        Map<MatchUpKey, MatchUpAggregate> aggregateMap) {
+        for (Document participant : matchParticipants) {
+            Long championId = longObject(participant, "championId");
+            String position = stringValue(participant, "teamPosition");
+            Integer teamId = integerObject(participant, "teamId");
+            if (championId == null || position == null || teamId == null) {
                 continue;
             }
-            participantsByMatchId.computeIfAbsent(matchId, ignored -> new ArrayList<>())
-                    .add(participant);
-        }
 
-        Map<MatchUpKey, MatchUpAggregate> aggregateMap = new HashMap<>();
-        for (List<Document> matchParticipants : participantsByMatchId.values()) {
-            for (Document participant : matchParticipants) {
-                Long championId = longObject(participant, "championId");
-                String position = stringValue(participant, "teamPosition");
-                Integer teamId = integerObject(participant, "teamId");
-                if (championId == null || position == null || teamId == null) {
+            for (Document opponent : matchParticipants) {
+                Long opponentChampionId = longObject(opponent, "championId");
+                String opponentPosition = stringValue(opponent, "teamPosition");
+                Integer opponentTeamId = integerObject(opponent, "teamId");
+                if (opponentChampionId == null
+                        || opponentPosition == null
+                        || opponentTeamId == null
+                        || !position.equals(opponentPosition)
+                        || teamId.equals(opponentTeamId)) {
                     continue;
                 }
 
-                for (Document opponent : matchParticipants) {
-                    Long opponentChampionId = longObject(opponent, "championId");
-                    String opponentPosition = stringValue(opponent, "teamPosition");
-                    Integer opponentTeamId = integerObject(opponent, "teamId");
-                    if (opponentChampionId == null
-                            || opponentPosition == null
-                            || opponentTeamId == null
-                            || !position.equals(opponentPosition)
-                            || teamId.equals(opponentTeamId)) {
-                        continue;
-                    }
-
-                    MatchUpKey key = new MatchUpKey(championId, opponentChampionId, position);
-                    aggregateMap.computeIfAbsent(
-                                    key,
-                                    ignored -> new MatchUpAggregate(championId, opponentChampionId, position)
-                            )
-                            .accept(participant);
-                }
+                MatchUpKey key = new MatchUpKey(championId, opponentChampionId, position);
+                aggregateMap.computeIfAbsent(
+                                key,
+                                ignored -> new MatchUpAggregate(championId, opponentChampionId, position)
+                        )
+                        .accept(participant);
             }
         }
+    }
 
+    private List<ChampionMatchUpStat> buildMatchUpStats(
+            Map<MatchUpKey, MatchUpAggregate> aggregateMap, String snapshotId, int queueId
+    ) {
         LocalDateTime now = LocalDateTime.now();
         return aggregateMap.values().stream()
                 .map(aggregate -> aggregate.toEntity(snapshotId, queueId, now))
                 .toList();
     }
 
-    private List<ChampionRuneStat> buildRuneStats(
-            List<Document> participants,
-            String snapshotId,
-            int queueId
-    ) {
-        Map<ChampionPositionKey, Integer> totalGamesByChampionPosition = totalGamesByChampionPosition(participants);
-        Map<RuneKey, RuneAggregate> aggregateMap = new HashMap<>();
-
-        for (Document participant : participants) {
-            Long championId = longObject(participant, "championId");
-            String position = stringValue(participant, "teamPosition");
-            RuneBuild runeBuild = extractRuneBuild(participant);
-            if (championId == null || position == null || runeBuild == null) {
-                continue;
-            }
-
-            RuneKey key = new RuneKey(championId, position, runeBuild.runeKey());
-            aggregateMap.computeIfAbsent(
-                            key,
-                            ignored -> new RuneAggregate(championId, position, runeBuild)
-                    )
-                    .accept(booleanValue(participant, "win"));
+    private void accumulateRuneStats(Document participant, Long championId, String position,
+                                     Map<RuneKey, RuneAggregate> aggregateMap) {
+        RuneBuild runeBuild = extractRuneBuild(participant);
+        if (runeBuild == null) {
+            return;
         }
+        RuneKey key = new RuneKey(championId, position, runeBuild.runeKey());
+        aggregateMap.computeIfAbsent(key, ignored -> new RuneAggregate(championId, position, runeBuild))
+                .accept(booleanValue(participant, "win"));
+    }
 
+    private List<ChampionRuneStat> buildRuneStats(
+            Map<RuneKey, RuneAggregate> aggregateMap,
+            Map<ChampionPositionKey, Integer> totalGamesByChampionPosition,
+            String snapshotId, int queueId
+    ) {
         LocalDateTime now = LocalDateTime.now();
         return aggregateMap.values().stream()
                 .map(aggregate -> aggregate.toEntity(
@@ -561,19 +543,6 @@ public class ChampionAnalysisService {
                         now
                 ))
                 .toList();
-    }
-
-    private Map<ChampionPositionKey, Integer> totalGamesByChampionPosition(List<Document> participants) {
-        Map<ChampionPositionKey, Integer> result = new HashMap<>();
-        for (Document participant : participants) {
-            Long championId = longObject(participant, "championId");
-            String position = stringValue(participant, "teamPosition");
-            if (championId == null || position == null) {
-                continue;
-            }
-            result.merge(new ChampionPositionKey(championId, position), 1, Integer::sum);
-        }
-        return result;
     }
 
     private Map<String, PositionMaxValues> findMaxValuesByPosition(List<ChampionTierCandidate> candidates) {
@@ -616,43 +585,6 @@ public class ChampionAnalysisService {
             return ChampionTier.TIER_3;
         }
         return ChampionTier.TIER_4;
-    }
-
-    private int distinctMatchCount(List<Document> participants) {
-        Set<String> matchIds = new HashSet<>();
-        for (Document participant : participants) {
-            String matchId = stringValue(participant, "matchId");
-            if (matchId != null && !matchId.isBlank()) {
-                matchIds.add(matchId);
-            }
-        }
-        return matchIds.size();
-    }
-
-    private int distinctChampionCount(List<Document> participants) {
-        Set<Long> championIds = new HashSet<>();
-        for (Document participant : participants) {
-            Long championId = longObject(participant, "championId");
-            if (championId != null && championId > 0) {
-                championIds.add(championId);
-            }
-        }
-        return championIds.size();
-    }
-
-    private String resolvePatchVersion(List<Document> participants) {
-        Map<String, Integer> versionCounts = new HashMap<>();
-        for (Document participant : participants) {
-            String gameVersion = stringValue(participant, "gameVersion");
-            if (gameVersion != null && !gameVersion.isBlank()) {
-                versionCounts.merge(gameVersion, 1, Integer::sum);
-            }
-        }
-
-        return versionCounts.entrySet().stream()
-                .max(Map.Entry.comparingByValue())
-                .map(Map.Entry::getKey)
-                .orElse("UNKNOWN");
     }
 
     private boolean isValidParticipant(Document participant) {
@@ -868,6 +800,12 @@ public class ChampionAnalysisService {
             return 0;
         }
         return perks.get(index);
+    }
+
+    public static class NoAnalysisDataException extends IllegalStateException {
+        private NoAnalysisDataException() {
+            super("분석할 참가자 데이터가 없습니다.");
+        }
     }
 
     public record AnalysisResult(
@@ -1196,7 +1134,7 @@ public class ChampionAnalysisService {
         private double frequencyScore;
         private double performanceScore;
         private double tierScore;
-        private ChampionTier tier = ChampionTier.TIER_4;
+        private ChampionTier tier;
 
         private ChampionTierCandidate(
                 Long championId,

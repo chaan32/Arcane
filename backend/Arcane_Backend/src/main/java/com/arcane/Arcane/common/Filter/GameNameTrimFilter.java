@@ -20,15 +20,13 @@ public class GameNameTrimFilter implements Filter {
 
         // 회원가입 요청은 제외
         if (path.contains("/signup")) {
-            // logging
-            System.out.println("[FILTER] /signup 요청은 필터 적용 제외됨");
             chain.doFilter(request, response);
             return;
         }
 
         // JSON 요청에서만 필터 적용
         String contentType = httpRequest.getContentType();
-        if (contentType != null && contentType.contains("application/json")) {
+        if (contentType != null && contentType.contains("application/json") && httpRequest.getContentLengthLong() != 0) {
             GameNameSanitizerRequestWrapper wrapper = new GameNameSanitizerRequestWrapper(httpRequest);
             chain.doFilter(wrapper, response);
         } else {

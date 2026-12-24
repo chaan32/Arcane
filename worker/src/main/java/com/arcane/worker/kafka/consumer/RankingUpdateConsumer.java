@@ -7,6 +7,7 @@ import com.arcane.worker.kafka.event.dto.RankingUpdateFailEvent;
 import com.arcane.worker.kafka.event.dto.RankingUpdateRequestedEvent;
 import com.arcane.worker.ranker.service.RankingService;
 import lombok.RequiredArgsConstructor;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,6 +26,7 @@ import java.util.UUID;
 public class RankingUpdateConsumer {
     // worker가 성공/실패 이벤트를 Kafka에 다시 보낼 때 사용
     private final KafkaTemplate<String, Object> kafkaTemplate;
+    private final ObjectMapper objectMapper;
     private final RankingService rankingService;
 
     // 성공|실패 이벤트를 보낼 topic 이름
@@ -38,9 +40,12 @@ public class RankingUpdateConsumer {
             // API 서버가 랭킹 갱신 요청 이벤트를 발행하는 topic.
             topics = "${arcane.kafka.topics.ranking-update-requested}",
             // 같은 group 안의 worker 인스턴스끼리는 요청 메시지를 나눠서 처리한다.
-            groupId = "${spring.kafka.consumer.group-id}"
+            groupId = "${spring.kafka.consumer.group-id}",
+            properties = "auto.offset.reset=earliest",
+            containerFactory = "datasetCollectKafkaListenerContainerFactory"
     )
-    public void consumeRankingUpdate(RankingUpdateRequestedEvent requestedEvent, Acknowledgment ack) {
+    public void consumeRankingUpdate(String payload, Acknowledgment ack) throws Exception {
+        RankingUpdateRequestedEvent requestedEvent = objectMapper.readValue(payload, RankingUpdateRequestedEvent.class);
         putTraceContext(requestedEvent);
         log.info(WorkerLogSupport.log(
                 "Kafka 랭킹 갱신",
@@ -63,23 +68,16 @@ public class RankingUpdateConsumer {
                     "처리 완료",
                     "jobId=" + requestedEvent.jobId() + " | traceId=" + traceId(requestedEvent)
             ));
-        } catch (Exception e) {
-            if (e instanceof InterruptedException) {
+        } catch (Exception failure) {
+            if (failure instanceof InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
+                throw interrupted;
             }
-            log.error(WorkerLogSupport.log(
-                            "Kafka 랭킹 갱신",
-                            "RankingUpdateConsumer.consumeRankingUpdate",
-                            "처리 실패",
-                            "jobId=" + requestedEvent.jobId()
-                                    + " | traceId=" + traceId(requestedEvent)
-                                    + " | reason=" + e.getMessage()
-                    ),
-                    e
-            );
-            publishFailed(requestedEvent, e);
-            // 실패 이벤트 발행을 시도한 뒤 offset을 커밋해 같은 무거운 작업이 무한 재시도되지 않게 한다.
-            acknowledge(ack, requestedEvent.jobId(), "실패 커밋");
+            if (requestedEvent != null) {
+                var failedRequest = requestedEvent;
+                throw new WorkerJobFailure(failure, () -> publishFailed(failedRequest, failure));
+            }
+            throw failure;
         } finally {
             MDC.remove("traceId");
             MDC.remove("jobId");
@@ -105,29 +103,16 @@ public class RankingUpdateConsumer {
         ));
     }
 
-    private void publishFailed(RankingUpdateRequestedEvent requestedEvent, Exception exception) {
-        try {
-            RankingUpdateFailEvent failedEvent = new RankingUpdateFailEvent(
-                    UUID.randomUUID().toString(),
-                    requestedEvent.jobId(),
-                    LocalDateTime.now(),
-                    exception.getMessage()
-            );
+    private void publishFailed(RankingUpdateRequestedEvent requestedEvent, Exception exception) throws Exception {
+        RankingUpdateFailEvent failedEvent = new RankingUpdateFailEvent(
+                UUID.randomUUID().toString(),
+                requestedEvent.jobId(),
+                LocalDateTime.now(),
+                exception.getMessage()
+        );
 
-            kafkaTemplate.send(failedTopic, requestedEvent.jobId(), failedEvent)
-                    .get(10, TimeUnit.SECONDS);
-        } catch (Exception publishException) {
-            log.error(WorkerLogSupport.log(
-                            "Kafka 랭킹 갱신",
-                            "RankingUpdateConsumer.publishFailed",
-                            "실패 이벤트 발행 실패",
-                            "jobId=" + requestedEvent.jobId()
-                                    + " | traceId=" + traceId(requestedEvent)
-                                    + " | reason=" + publishException.getMessage()
-                    ),
-                    publishException
-            );
-        }
+        kafkaTemplate.send(failedTopic, requestedEvent.jobId(), failedEvent)
+                .get(10, TimeUnit.SECONDS);
     }
 
     private void putTraceContext(RankingUpdateRequestedEvent requestedEvent) {

@@ -1,25 +1,19 @@
 import type { Metadata } from "next";
-import localFont from "next/font/local";
+// 화면에 나온 글자 조각만 내려받는 Pretendard
+import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./globals.css";
 import Header from "../components/layout/Header";
 import { Footer } from "../components/layout/Footer";
+import { SITE_URL } from "@/constants/site";
 import ReactQueryProvider from "@/providers/ReactQueryProvider";
 
 export const metadata: Metadata = {
-  title: "ARCANE | 아케인",
+  metadataBase: new URL(SITE_URL),
+  title: { default: "ARCANE | 아케인", template: "%s | ARCANE" },
   description: "아케인 | 리그오브레전드 전적 검색",
-  icons: {
-    icon: "/favicon2.png",
-  },
+  openGraph: { type: "website", siteName: "ARCANE", locale: "ko_KR" },
+  twitter: { card: "summary_large_image" },
 };
-
-// 폰트 로컬로 처리
-const pretendard = localFont({
-  src: "./fonts/PretendardVariable.woff2",
-  display: "swap",
-  weight: "45 920",
-  variable: "--font-pretendard",
-});
 
 export default function RootLayout({
   children,
@@ -27,18 +21,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="ko" className={`${pretendard.variable}`}>
+    <html lang="ko">
       <head>
         <link rel="dns-prefetch" href="https://ddragon.leagueoflegends.com" />
         <link rel="dns-prefetch" href="https://raw.communitydragon.org" />
-        <link rel="preconnect" href="https://ddragon.leagueoflegends.com" />
-        <link rel="preconnect" href="https://raw.communitydragon.org" />
       </head>
       <body>
         <ReactQueryProvider>
           <Header />
-          {/* 일단은 데스크탑만 고려 */}
-          <main className="lg:pt-[5rem]">{children}</main>
+          <main className="pt-16">{children}</main>
           <Footer />
         </ReactQueryProvider>
       </body>

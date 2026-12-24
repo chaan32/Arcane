@@ -24,8 +24,8 @@ function AnalysisEmptyState({
 }) {
   return (
     <div className="flex min-h-[16rem] flex-col items-center justify-center gap-[0.5rem] text-center">
-      <p className="text-d-body2 text-[#69324b]">{title}</p>
-      <p className="text-d-body3-r text-[#a76886]">{description}</p>
+      <p className="text-d-body2 text-ink">{title}</p>
+      <p className="text-d-body3-r text-muted">{description}</p>
     </div>
   );
 }
@@ -70,9 +70,9 @@ export function ChampionBuildTab({
   }
 
   return (
-    <div className="flex flex-col w-full lg:pt-[1.25rem] lg:pb-[1.75rem]">
+    <div className="flex flex-col w-full pt-5 lg:pb-[1.75rem]">
       {/* 룬 빌드 글자 */}
-      <span className="text-d-body3 text-text-default lg:mb-[0.75rem]">
+      <span className="text-d-body3 text-ink lg:mb-[0.75rem]">
         룬 빌드
       </span>
       {/* 탭 + 룬 컴포넌트 영역  */}

@@ -11,7 +11,11 @@ import java.time.LocalDateTime;
 @Entity
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-@Table(name = "guide_chat_message")
+@Table(name = "guide_chat_message", indexes = {
+        @Index(name = "idx_chat_message_room_created_id", columnList = "room_id,created_at,id"),
+        @Index(name = "idx_chat_message_room_id", columnList = "room_id,id"),
+        @Index(name = "idx_chat_message_room_unread", columnList = "room_id,is_read,sender_id")
+})
 public class GuideChatMessage {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

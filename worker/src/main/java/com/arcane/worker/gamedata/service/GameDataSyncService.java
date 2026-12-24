@@ -29,7 +29,7 @@ public class GameDataSyncService {
 
     private final JdbcTemplate jdbcTemplate;
     private final RedisService redisService;
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate;
 
     @Transactional
     public SyncResult syncLatestGameData() {

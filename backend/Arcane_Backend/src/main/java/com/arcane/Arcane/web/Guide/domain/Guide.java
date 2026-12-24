@@ -4,10 +4,16 @@ import com.arcane.Arcane.riot.Data.Champion.Champion;
 import com.arcane.Arcane.web.User.domain.User;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.DynamicUpdate;
 
 import java.time.LocalDateTime;
 
 @Entity
+@Table(name = "guide", indexes = {
+        @Index(name = "idx_guide_updated_id", columnList = "updatedAt, id"),
+        @Index(name = "idx_guide_champion_updated", columnList = "champion_id, updatedAt")
+})
+@DynamicUpdate
 @Getter
 @Data
 @NoArgsConstructor(access = AccessLevel.PROTECTED) // Builder로 객체 생성 유도
@@ -20,8 +26,15 @@ public class Guide {
     private String title;
 
     @Lob
-    @Column(nullable = false, columnDefinition = "LONGTEXT")
-    private String content;
+    @Column(name = "content", nullable = false, columnDefinition = "LONGTEXT")
+    private String legacyContent = "";
+
+    @Column(name = "content_id", length = 36)
+    private String contentId;
+
+    // 목록 카드용 요약. 본문(Mongo)을 읽지 않고 목록을 만들기 위해 저장 시점에 함께 저장한다. null이면 본문에서 계산한다.
+    @Column(name = "summary", length = 255)
+    private String summary;
 
     @Column(nullable = false)
     private Integer views;
@@ -59,16 +72,23 @@ public class Guide {
     }
 
     @Builder
-    public Guide(String title, String content,Champion champion, User author) {
+    public Guide(String title, Champion champion, User author, String contentId, String summary) {
         this.title = title;
-        this.content = content;
         this.author = author;
         this.champion = champion;
+        this.contentId = contentId;
+        this.summary = summary;
     }
 
-    public void update(String title, String content){
+    public void update(String title, String contentId, String summary) {
         this.title = title;
-        this.content = content;
+        this.summary = summary;
+        moveContent(contentId);
+    }
+
+    private void moveContent(String contentId) {
+        this.contentId = contentId;
+        this.legacyContent = "";
     }
 
 

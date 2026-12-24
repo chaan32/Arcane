@@ -15,4 +15,6 @@ public interface ChampionOptionStatRepository
             String teamPosition,
             ChampionOptionType optionType
     );
+
+    List<ChampionOptionStat> findBySnapshotIdAndChampionIdOrderByIdAsc(String snapshotId, Long championId);
 }

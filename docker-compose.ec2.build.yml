@@ -10,3 +10,7 @@ services:
   ai-server:
     build:
       context: ./ai/Arcane_AI
+
+  match-gateway:
+    build:
+      context: ./gateway

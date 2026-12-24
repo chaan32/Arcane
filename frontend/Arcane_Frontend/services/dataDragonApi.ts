@@ -1,7 +1,7 @@
 import { apiJson } from "@/services/apiClient";
 
 export const DDRAGON_VERSION =
-  process.env.NEXT_PUBLIC_DDRAGON_VERSION || "16.11.1";
+  process.env.NEXT_PUBLIC_DDRAGON_VERSION || "16.24.1";
 
 export interface DataDragonChampion {
   id: number;
@@ -53,7 +53,6 @@ type DDragonItemResponse = {
 };
 
 let championListPromise: Promise<DataDragonChampion[]> | null = null;
-let championImageByIdPromise: Promise<Record<number, string>> | null = null;
 let itemListPromise: Promise<DataDragonItem[]> | null = null;
 
 export const normalizeDataDragonVersion = (version?: string | null) => {
@@ -171,20 +170,6 @@ export const dataDragonApi = {
   getChampions: () => {
     championListPromise ??= fetchChampionList();
     return championListPromise;
-  },
-
-  getChampionImageByIdMap: () => {
-    championImageByIdPromise ??= dataDragonApi.getChampions().then((champions) =>
-      champions.reduce<Record<number, string>>((acc, champion) => {
-        if (!Number.isNaN(champion.id) && champion.imageFull) {
-          acc[champion.id] = champion.imageFull;
-        }
-
-        return acc;
-      }, {})
-    );
-
-    return championImageByIdPromise;
   },
 
   getItems: () => {

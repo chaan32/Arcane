@@ -1,77 +1,130 @@
 package com.arcane.Arcane.common.WebSocket.Stomp;
 
 import com.arcane.Arcane.common.Auth.jwt.JwtUtil;
-import com.arcane.Arcane.web.User.domain.Role;
-import io.jsonwebtoken.Claims;
+import com.arcane.Arcane.common.Auth.jwt.JwtAuthorization;
+import com.arcane.Arcane.web.Chat.repository.GuideChatRoomRepository;
+import io.jsonwebtoken.JwtException;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
-import org.springframework.messaging.simp.stomp.StompCommand;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
+import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.messaging.support.MessageHeaderAccessor;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 
-import java.util.List;
+import java.util.regex.Pattern;
 
 @Component
 @RequiredArgsConstructor
 public class StompJwtChannelInterceptor implements ChannelInterceptor {
+    private static final String PERSONAL_ROOM_UPDATES = "/user/sub/chat/rooms";
+    private static final Pattern ROOM_SUBSCRIPTION = Pattern.compile("/sub/chat/rooms/([1-9][0-9]{0,18})");
+    private static final Pattern ADMIN_LOG_SUBSCRIPTION = Pattern.compile("/sub/admin/logs/(API|WORKER|GATEWAY)");
+    private static final Pattern CHAT_COMMAND = Pattern.compile("/pub/chat/rooms/[1-9][0-9]{0,18}/(?:messages|read)");
+
     private final JwtUtil jwtUtil;
-    @Value("${jwt.password}")
-    private String password;
+    private final GuideChatRoomRepository chatRooms;
+
+    private final JwtAuthorization authorization;
 
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
-
-        // STOMP Header를 읽기 위한 accessor ( 메소드로 들어온 message를 header를 봄)
-        StompHeaderAccessor accessor =
-                MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
-
-        if (accessor == null){ // STOMP 메세지 정보가 없으면 걍 통과
+        SimpMessageType type = SimpMessageHeaderAccessor.getMessageType(message.getHeaders());
+        if (type == SimpMessageType.HEARTBEAT || type == SimpMessageType.DISCONNECT) {
             return message;
         }
 
-        if (accessor.getCommand().equals(StompCommand.CONNECT)){ // Connect 연결을 시도할 때
-
-            // accessor에서 Authorization 가져옴
-            String authorization = accessor.getFirstNativeHeader("Authorization");
-
-            if (authorization == null || !authorization.startsWith("Bearer ")) { // Bearer로 시작하지 않거나, Authorization 객체 없으면 토큰 없음
-                throw new IllegalArgumentException("WebSocket 인증 토큰이 없어요!");
-            }
-
-            String token = authorization.substring(7); // 앞에 'Bearer ' 제거하고 token 가져옴
-
-
-            Claims claims = jwtUtil.parseClaims(token); // jwt 파싱 : 만료 / 위조 토큰이라면 제대로 파싱이 안됨
-
-            String passphrase = claims.get("dont", String.class);
-
-            if (!password.equals(passphrase)) {
-                throw new IllegalArgumentException("암구호가 올바르지 않습니다.");
-            }
-
-
-            String loginId = claims.get("loginId", String.class); // jwt에서 loginId 추출
-
-            Role role = Role.valueOf(claims.get("role", String.class)); // JWT에서 role을 꺼내 Role enum으로 변환
-
-            // Spring Security가 이해하는 인증 객체
-            UsernamePasswordAuthenticationToken authentication =
-                    new UsernamePasswordAuthenticationToken( // username, password, authorities를 담는 인증 객체
-                            loginId, // principal 값이다. 나중에 Principal.getName()으로 이 loginId가 나옴
-                            null, // JWT 인증에서는 비밀번호가 필요 없다함
-                            List.of(new SimpleGrantedAuthority("ROLE_" + role.name())) // ROLE_USER 같은 권한을 넣음
-                    );
-
-            // Stomp 세션에 인증된 사용자 정보를 심음
-            accessor.setUser(authentication);
+        StompHeaderAccessor accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
+        if (accessor == null || accessor.getCommand() == null) {
+            throw accessDenied();
         }
 
+        switch (accessor.getCommand()) {
+            case CONNECT, STOMP -> authenticate(accessor);
+            case SUBSCRIBE -> authorizeSubscription(accessor);
+            case SEND -> {
+                requireLogin(accessor);
+                String destination = accessor.getDestination();
+                if (destination == null || !CHAT_COMMAND.matcher(destination).matches()) {
+                    throw accessDenied();
+                }
+            }
+            case UNSUBSCRIBE -> requireLogin(accessor);
+            default -> throw accessDenied();
+        }
         return message;
+    }
+
+    private void authenticate(StompHeaderAccessor accessor) {
+        String authorization = accessor.getFirstNativeHeader("Authorization");
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
+            throw invalidToken();
+        }
+
+        try {
+            accessor.setUser(this.authorization.authenticate(jwtUtil.parseClaims(authorization.substring(7))));
+        } catch (JwtException | IllegalArgumentException exception) {
+            throw invalidToken();
+        }
+    }
+
+    private void authorizeSubscription(StompHeaderAccessor accessor) {
+        String loginId = requireLogin(accessor);
+        String destination = accessor.getDestination();
+        if (PERSONAL_ROOM_UPDATES.equals(destination)) {
+            return;
+        }
+
+        if (destination == null) {
+            throw accessDenied();
+        }
+        if (ADMIN_LOG_SUBSCRIPTION.matcher(destination).matches()) {
+            Authentication authentication = (Authentication) accessor.getUser();
+            if (authentication.getAuthorities().stream()
+                    .noneMatch(authority -> "ROLE_ADMIN".equals(authority.getAuthority()))) {
+                throw accessDenied();
+            }
+            return;
+        }
+        var room = ROOM_SUBSCRIPTION.matcher(destination);
+        if (!room.matches()) {
+            throw accessDenied();
+        }
+
+        long roomId;
+        try {
+            roomId = Long.parseLong(room.group(1));
+        } catch (NumberFormatException invalidRoomId) {
+            throw accessDenied();
+        }
+        if (!chatRooms.hasParticipant(roomId, loginId)) {
+            throw accessDenied();
+        }
+    }
+
+    private String requireLogin(StompHeaderAccessor accessor) {
+        if (accessor.getUser() instanceof Authentication authentication
+                && !(authentication instanceof AnonymousAuthenticationToken)
+                && authentication.isAuthenticated()
+                && authentication.getName() != null
+                && !authentication.getName().isBlank()) {
+            authorization.requireCurrent(authentication);
+            return authentication.getName();
+        }
+        throw accessDenied();
+    }
+
+    private AccessDeniedException accessDenied() {
+        return new AccessDeniedException("WebSocket 요청에 대한 접근 권한이 없습니다.");
+    }
+
+    private BadCredentialsException invalidToken() {
+        return new BadCredentialsException("WebSocket 인증 정보가 올바르지 않습니다.");
     }
 }

@@ -1,19 +1,17 @@
 package com.arcane.Arcane.common.Filter;
 
-import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
-import lombok.extern.slf4j.Slf4j;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
-import java.util.Map;
 import java.util.stream.Collectors;
 
-@Slf4j
 public class GameNameSanitizerRequestWrapper extends HttpServletRequestWrapper {
 
     private final String modifiedBody;
@@ -21,25 +19,24 @@ public class GameNameSanitizerRequestWrapper extends HttpServletRequestWrapper {
     public GameNameSanitizerRequestWrapper(HttpServletRequest request) throws IOException {
         super(request);
 
-        // 원본 JSON Body 읽기
-        String body = new BufferedReader(new InputStreamReader(request.getInputStream()))
-                .lines()
-                .collect(Collectors.joining("\n"));
+        String body = new BufferedReader(new InputStreamReader(request.getInputStream(), StandardCharsets.UTF_8))
+                .lines().collect(Collectors.joining("\n"));
+        this.modifiedBody = trimGameName(body);
+    }
 
-        ObjectMapper objectMapper = new ObjectMapper();
-        Map<String, Object> map = objectMapper.readValue(body, new TypeReference<>() {});
-
-        // "gameName" 필드가 존재하면 공백 제거
-        if (map.containsKey("gameName") && map.get("gameName") instanceof String original) {
-            // logging
-            String trimmed = original.replaceAll(" ", "");
-            log.info("[FILTER] 사용자 요청 gameName : {}", original);
-            log.info("[FILTER] 공백 제거된 gameName : {}", trimmed);
-            map.put("gameName", original.replaceAll(" ", ""));
+    private String trimGameName(String body) throws IOException {
+        if (body.isBlank()) return body;
+        ObjectMapper mapper = new ObjectMapper();
+        try {
+            if (mapper.readTree(body) instanceof ObjectNode object && object.path("gameName").isTextual()) {
+                object.put("gameName", object.path("gameName").textValue().replace(" ", ""));
+                return mapper.writeValueAsString(object);
+            }
+            return body;
+        } catch (JsonProcessingException malformed) {
+            // Let Spring MVC report invalid JSON through its normal request error handler.
+            return body;
         }
-
-        // JSON 다시 문자열로 직렬화
-        this.modifiedBody = objectMapper.writeValueAsString(map);
     }
 
     @Override
@@ -56,6 +53,6 @@ public class GameNameSanitizerRequestWrapper extends HttpServletRequestWrapper {
 
     @Override
     public BufferedReader getReader() {
-        return new BufferedReader(new InputStreamReader(this.getInputStream()));
+        return new BufferedReader(new InputStreamReader(this.getInputStream(), StandardCharsets.UTF_8));
     }
 }

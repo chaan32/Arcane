@@ -3,7 +3,8 @@ package com.arcane.Arcane.common.Auth.oauth;
 import com.arcane.Arcane.web.User.domain.User;
 import com.arcane.Arcane.web.User.service.UserService;
 import jakarta.servlet.http.HttpSession;
-import lombok.RequiredArgsConstructor;
+import com.arcane.Arcane.common.RestTemplateConfig;
+import org.springframework.security.oauth2.client.http.OAuth2ErrorResponseErrorHandler;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -15,12 +16,18 @@ import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.stereotype.Service;
 
 @Service
-@RequiredArgsConstructor
 public class CustomOAuth2UserService extends DefaultOAuth2UserService {
     public static final String OAUTH_LINK_LOGIN_ID_SESSION_KEY = "ARCANE_OAUTH_LINK_LOGIN_ID";
     public static final String OAUTH_LINK_PROVIDER_SESSION_KEY = "ARCANE_OAUTH_LINK_PROVIDER";
 
     private final UserService userService;
+
+    public CustomOAuth2UserService(UserService userService) {
+        this.userService = userService;
+        var http = RestTemplateConfig.withTimeouts();
+        http.setErrorHandler(new OAuth2ErrorResponseErrorHandler());
+        setRestOperations(http);
+    }
 
     @Override
     public OAuth2User loadUser(OAuth2UserRequest userRequest) throws OAuth2AuthenticationException {

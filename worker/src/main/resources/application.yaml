@@ -66,6 +66,11 @@ management:
   endpoint:
     health:
       show-details: always
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db,redis,mongo,matchRefresh,kafkaListeners
 
 
 riot:
@@ -98,3 +103,6 @@ arcane:
       game-data-sync-completed: arcane.game-data.sync.completed
       game-data-sync-failed: arcane.game-data.sync.failed
       game-data-sync-dlt: arcane.game-data.sync.dlt
+
+modeling:
+  python-url: ${MODELING_PYTHON_URL:http://localhost:8864}

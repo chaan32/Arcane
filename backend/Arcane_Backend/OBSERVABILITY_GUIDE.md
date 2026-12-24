@@ -82,7 +82,7 @@ docker compose ps api-server worker-server prometheus grafana
 각 서버의 Actuator endpoint를 직접 확인할 수도 있다.
 
 ```bash
-curl http://localhost:8080/actuator/prometheus
+curl http://localhost:8081/actuator/prometheus
 curl http://localhost:7749/actuator/prometheus
 ```
 
@@ -90,7 +90,7 @@ Docker Compose로 실행할 때 Prometheus target은 컨테이너 이름을 바�
 
 ```yaml
 targets:
-  - api-server:8080
+  - api-server:8081
   - worker-server:7749
 ```
 
@@ -102,13 +102,13 @@ Spring Boot를 IntelliJ/로컬에서 실행하고 Prometheus만 Docker에서 실
 
 ```yaml
 targets:
-  - host.docker.internal:8080
+  - host.docker.internal:8081
   - host.docker.internal:7749
 ```
 
 ### Prometheus target이 502 Bad Gateway로 DOWN일 때
 
-Mac에서 Spring Boot를 IntelliJ로 직접 실행하면 Java가 IPv6 쪽으로만 listen해서 Docker 컨테이너의 `host.docker.internal:8080` 접근이 `502 Bad Gateway`로 실패할 수 있다.
+Mac에서 Spring Boot를 IntelliJ로 직접 실행하면 Java가 IPv6 쪽으로만 listen해서 Docker 컨테이너의 `host.docker.internal:8081` 접근이 `502 Bad Gateway`로 실패할 수 있다.
 
 이때는 IntelliJ 실행 설정에 아래 VM option을 추가한다.
 
@@ -124,7 +124,7 @@ IntelliJ 설정 위치:
 4. VM options에 `-Djava.net.preferIPv4Stack=true` 입력
 5. 실행 중인 Spring Boot 앱을 `Stop` 후 다시 `Run`
 
-정상 적용되면 `http://127.0.0.1:8080/actuator/prometheus`와 Prometheus의 `host.docker.internal:8080` scrape가 모두 성공해야 한다.
+정상 적용되면 `http://127.0.0.1:8081/actuator/prometheus`와 Prometheus의 `host.docker.internal:8081` scrape가 모두 성공해야 한다.
 
 ## 3. 실행 명령
 

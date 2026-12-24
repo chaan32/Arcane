@@ -95,8 +95,8 @@ export default function SearchBar({ className, variant = "hero" }: SearchBarProp
       className={
         className ??
         (isNav
-          ? "relative hidden w-[31rem] max-w-[38vw] lg:block"
-          : "relative mx-auto w-[20.9375rem] lg:w-[58.125rem]")
+          ? "relative hidden min-w-0 w-[31rem] lg:block"
+          : "relative w-full")
       }
     >
       <SearchInput

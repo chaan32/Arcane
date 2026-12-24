@@ -36,7 +36,7 @@ public class GameDataSyncConsumer {
             topics = "${arcane.kafka.topics.game-data-sync-requested:arcane.game-data.sync.requested}",
             containerFactory = "gameDataSyncKafkaListenerContainerFactory"
     )
-    public void consumeGameDataSync(String message, Acknowledgment ack) {
+    public void consumeGameDataSync(String message, Acknowledgment ack) throws Exception {
         GameDataSyncRequestedEvent requestedEvent = null;
 
         try {
@@ -65,21 +65,16 @@ public class GameDataSyncConsumer {
                             + " | spells=" + result.summonerSpellCount()
                             + " | runes=" + result.runeCount()
             ));
-        } catch (Exception exception) {
-            log.error(logMessage(
-                            "GameDataSyncConsumer.consumeGameDataSync",
-                            "처리 실패",
-                            "jobId=" + (requestedEvent == null ? "-" : requestedEvent.jobId())
-                                    + " | reason=" + exception.getMessage()
-                    ),
-                    exception
-            );
-
-            if (requestedEvent != null) {
-                publishFailed(requestedEvent, exception);
+        } catch (Exception failure) {
+            if (failure instanceof InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw interrupted;
             }
-
-            acknowledge(ack, requestedEvent == null ? "-" : requestedEvent.jobId(), "실패 커밋");
+            if (requestedEvent != null) {
+                var failedRequest = requestedEvent;
+                throw new WorkerJobFailure(failure, () -> publishFailed(failedRequest, failure));
+            }
+            throw failure;
         } finally {
             MDC.remove("traceId");
             MDC.remove("jobId");
@@ -114,33 +109,22 @@ public class GameDataSyncConsumer {
         ));
     }
 
-    private void publishFailed(GameDataSyncRequestedEvent requestedEvent, Exception exception) {
-        try {
-            GameDataSyncFailedEvent failedEvent = new GameDataSyncFailedEvent(
-                    requestedEvent.jobId(),
-                    traceId(requestedEvent),
-                    exception.getMessage(),
-                    "FAILED"
-            );
+    private void publishFailed(GameDataSyncRequestedEvent requestedEvent, Exception exception) throws Exception {
+        GameDataSyncFailedEvent failedEvent = new GameDataSyncFailedEvent(
+                requestedEvent.jobId(),
+                traceId(requestedEvent),
+                exception.getMessage(),
+                "FAILED"
+        );
 
-            kafkaTemplate.send(failedTopic, requestedEvent.jobId(), failedEvent)
-                    .get(10, TimeUnit.SECONDS);
+        kafkaTemplate.send(failedTopic, requestedEvent.jobId(), failedEvent)
+                .get(10, TimeUnit.SECONDS);
 
-            log.info(logMessage(
-                    "GameDataSyncConsumer.publishFailed",
-                    "실패 이벤트 발행",
-                    "jobId=" + requestedEvent.jobId() + " | topic=" + failedTopic
-            ));
-        } catch (Exception publishException) {
-            log.error(logMessage(
-                            "GameDataSyncConsumer.publishFailed",
-                            "실패 이벤트 발행 실패",
-                            "jobId=" + requestedEvent.jobId()
-                                    + " | reason=" + publishException.getMessage()
-                    ),
-                    publishException
-            );
-        }
+        log.info(logMessage(
+                "GameDataSyncConsumer.publishFailed",
+                "실패 이벤트 발행",
+                "jobId=" + requestedEvent.jobId() + " | topic=" + failedTopic
+        ));
     }
 
     private void putTraceContext(GameDataSyncRequestedEvent requestedEvent) {

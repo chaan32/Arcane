@@ -41,7 +41,7 @@ public class ChampionAnalysisConsumer {
             topics = "${arcane.kafka.topics.champion-analysis-requested}",
             containerFactory = "championAnalysisKafkaListenerContainerFactory"
     )
-    public void consumeChampionAnalysis(String message, Acknowledgment ack) {
+    public void consumeChampionAnalysis(String message, Acknowledgment ack) throws Exception {
         ChampionAnalysisRequestedEvent requestedEvent = null;
 
         try {
@@ -74,21 +74,27 @@ public class ChampionAnalysisConsumer {
                             + " | matches=" + result.totalMatches()
                             + " | champions=" + result.totalChampions()
             ));
-        } catch (Exception exception) {
-            log.error(logMessage(
-                            "ChampionAnalysisConsumer.consumeChampionAnalysis",
-                            "처리 실패",
-                            "jobId=" + (requestedEvent == null ? "-" : requestedEvent.jobId())
-                                    + " | reason=" + exception.getMessage()
-                    ),
-                    exception
-            );
-
-            if (requestedEvent != null) {
-                publishFailed(requestedEvent, exception);
+        } catch (OutOfMemoryError outOfMemory) {
+            // Error는 Spring Kafka 컨테이너를 멈추게 한다. 분석 중 쌓은 집계는 이 메서드를 벗어나면 해제되므로
+            // 실패 이벤트로 바꿔 알리고 리스너는 계속 동작하게 한다. 같은 요청을 다시 돌려도 같으므로 재시도하지 않는다.
+            if (requestedEvent == null) {
+                throw outOfMemory;
             }
-
-            acknowledge(ack, requestedEvent == null ? "-" : requestedEvent.jobId(), "실패 커밋");
+            var failedRequest = requestedEvent;
+            var failure = new IllegalStateException("챔피언 분석 중 메모리가 부족했습니다.", outOfMemory);
+            log.error(logMessage("ChampionAnalysisConsumer.consumeChampionAnalysis", "메모리 부족",
+                    "jobId=" + failedRequest.jobId()));
+            throw new WorkerResourceExhausted(failure, () -> publishFailed(failedRequest, failure));
+        } catch (Exception failure) {
+            if (failure instanceof InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw interrupted;
+            }
+            if (requestedEvent != null) {
+                var failedRequest = requestedEvent;
+                throw new WorkerJobFailure(failure, () -> publishFailed(failedRequest, failure));
+            }
+            throw failure;
         } finally {
             MDC.remove("traceId");
             MDC.remove("jobId");
@@ -123,33 +129,24 @@ public class ChampionAnalysisConsumer {
         ));
     }
 
-    private void publishFailed(ChampionAnalysisRequestedEvent requestedEvent, Exception exception) {
-        try {
-            ChampionAnalysisFailedEvent failedEvent = new ChampionAnalysisFailedEvent(
-                    requestedEvent.jobId(),
-                    traceId(requestedEvent),
-                    exception.getMessage(),
-                    "FAILED"
-            );
+    private void publishFailed(ChampionAnalysisRequestedEvent requestedEvent, Exception exception) throws Exception {
+        ChampionAnalysisFailedEvent failedEvent = new ChampionAnalysisFailedEvent(
+                requestedEvent.jobId(),
+                traceId(requestedEvent),
+                exception instanceof ChampionAnalysisService.NoAnalysisDataException
+                        ? exception.getMessage()
+                        : "챔피언 분석에 실패했습니다. Worker 로그를 확인해 주세요.",
+                "FAILED"
+        );
 
-            kafkaTemplate.send(failedTopic, requestedEvent.jobId(), failedEvent)
-                    .get(10, TimeUnit.SECONDS);
+        kafkaTemplate.send(failedTopic, requestedEvent.jobId(), failedEvent)
+                .get(10, TimeUnit.SECONDS);
 
-            log.info(logMessage(
-                    "ChampionAnalysisConsumer.publishFailed",
-                    "실패 이벤트 발행",
-                    "jobId=" + requestedEvent.jobId() + " | topic=" + failedTopic
-            ));
-        } catch (Exception publishException) {
-            log.error(logMessage(
-                            "ChampionAnalysisConsumer.publishFailed",
-                            "실패 이벤트 발행 실패",
-                            "jobId=" + requestedEvent.jobId()
-                                    + " | reason=" + publishException.getMessage()
-                    ),
-                    publishException
-            );
-        }
+        log.info(logMessage(
+                "ChampionAnalysisConsumer.publishFailed",
+                "실패 이벤트 발행",
+                "jobId=" + requestedEvent.jobId() + " | topic=" + failedTopic
+        ));
     }
 
     private void publishProgress(

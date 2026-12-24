@@ -5,6 +5,8 @@ import com.arcane.Arcane.model.dto.AiScoreBenchmarkResponse;
 import com.arcane.Arcane.model.service.PythonService;
 import com.arcane.Arcane.riot.RiotInform.service.RiotApiService;
 import com.arcane.Arcane.model.dto.MatchModelDto;
+import com.arcane.Arcane.model.dto.ScoreSubmission;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -12,7 +14,6 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.ModelAndView;
 
 import java.util.List;
-import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/tune")
@@ -23,11 +24,17 @@ public class ForExternalServerController {
     private final RiotApiService riotApiService;
     private final PythonService pythonService;
 
+
+    @GetMapping("/access")
+    public ResponseEntity<Void> verifyAccess() {
+        return ResponseEntity.noContent().build();
+    }
+
     // 1. 이 주소를 호출하면 화면으로 바로 이동합니다.
     @GetMapping("/learning")
     public ModelAndView learning(@RequestParam String puuid) {
         // 브라우저에게 "static/tune.html" 페이지로 가라고 명령 (puuid 포함)
-        return new ModelAndView("redirect:/tune.html?puuid=" + puuid);
+        return new ModelAndView("redirect:/tune.html", "puuid", puuid);
     }
 
     // 2. 이동한 html 화면에서 데이터를 요청할 때 사용하는 API
@@ -41,14 +48,20 @@ public class ForExternalServerController {
         return matchModel;
     }
 
-    // 3. 점수 입력 후 '제출' 버튼 눌렀을 때 실행되는 학습 로직
-    @PostMapping("/submit")
-    public ResponseEntity<String> submitScores(@RequestBody Map<String, Integer> scores) {
-        // scores 예시: {"0_0": 85, "0_1": 70, ...}
-        // 여기서 AI 모델 파라미터 업데이트 로직을 돌리시면 됩니다.
-        System.out.println("수집된 점수: " + scores);
-        return ResponseEntity.ok("학습 완료");
+    @PostMapping("/score-submissions")
+    public ScoreSubmissionResponse receiveScores(@Valid @RequestBody ScoreSubmission submission) {
+        int count = submission.scores().size();
+        log.info("Score labels received. count={}", count);
+        return new ScoreSubmissionResponse(count, "점수 입력을 확인했습니다.");
     }
+
+    @Deprecated
+    @PostMapping("/submit")
+    public ResponseEntity<ScoreSubmissionResponse> submitScores(@Valid @RequestBody ScoreSubmission submission) {
+        return ResponseEntity.ok(receiveScores(submission));
+    }
+
+    public record ScoreSubmissionResponse(int receivedCount, String message) {}
 
     @GetMapping("/score/benchmark")
     public ResponseEntity<AiScoreBenchmarkResponse> benchmarkScoreInference(

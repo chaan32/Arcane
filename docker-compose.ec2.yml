@@ -27,6 +27,11 @@ services:
       - "127.0.0.1:6379:6379"
     volumes:
       - arcane-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   kafka:
     image: apache/kafka:3.7.2
@@ -53,6 +58,12 @@ services:
       KAFKA_LOG_DIRS: /var/lib/kafka/data
     volumes:
       - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-broker-api-versions.sh", "--bootstrap-server", "localhost:9092"]
+      interval: 30s
+      timeout: 15s
+      start_period: 60s
+      retries: 3
 
   mongodb:
     image: mongo:7
@@ -62,11 +73,18 @@ services:
       - "127.0.0.1:27017:27017"
     volumes:
       - arcane-mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 30s
+      timeout: 15s
+      start_period: 30s
+      retries: 3
 
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:9.1.0
     container_name: elasticsearch-test
     restart: unless-stopped
+    mem_limit: ${ES_MEM_LIMIT:-1536m}
     environment:
       discovery.type: single-node
       xpack.security.enabled: "false"
@@ -76,6 +94,12 @@ services:
       - "127.0.0.1:9200:9200"
     volumes:
       - elasticsearch-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=3s"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
 
   logstash:
     image: docker.elastic.co/logstash/logstash:9.1.0
@@ -148,8 +172,22 @@ services:
     image: ${ARCANE_AI_IMAGE:-arcane-ai:ec2}
     container_name: arcane-ai
     restart: unless-stopped
+    mem_limit: ${AI_MEM_LIMIT:-1536m}
     expose:
       - "8864"
+    volumes:
+      - type: bind
+        source: ${ARCANE_AI_MODEL_FILE:-./ai/Arcane_AI/models/deeplol_score_model.joblib}
+        target: /app/models/deeplol_score_model.joblib
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json, urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8864/health', timeout=3))['model_loaded'] is True"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 8
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       AI_KAFKA_ENABLED: "true"
@@ -167,13 +205,37 @@ services:
       kafka:
         condition: service_started
 
+  match-gateway:
+    image: ${ARCANE_GATEWAY_IMAGE:-arcane-match-gateway:ec2}
+    restart: unless-stopped
+    expose:
+      - "8090"
+    environment:
+      RIOT_MATCH_SHORT_LIMIT: "${RIOT_MATCH_SHORT_LIMIT:-20}"
+      RIOT_MATCH_LONG_LIMIT: "${RIOT_MATCH_LONG_LIMIT:-100}"
+      RIOT_MATCH_WORKER_PERCENT: "${RIOT_MATCH_WORKER_PERCENT:-50}"
+      RIOT_MATCH_MAX_INFLIGHT: "${RIOT_MATCH_MAX_INFLIGHT:-8}"
+      RIOT_MATCH_WORKER_INFLIGHT: "${RIOT_MATCH_WORKER_INFLIGHT:-4}"
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    volumes:
+      - gateway-logs:/app/logs
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8090/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   api-server:
     image: ${ARCANE_API_IMAGE:-arcane-api:ec2}
     container_name: arcane-api
     restart: unless-stopped
+    mem_limit: ${API_MEM_LIMIT:-1536m}
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
+      JAVA_OPTS: ${API_JAVA_OPTS:--XX:MaxRAMPercentage=65}
+      MANAGEMENT_SERVER_ADDRESS: 0.0.0.0
       SPRING_DATASOURCE_URL: jdbc:mysql://arcane-db:3306/arcane_db?serverTimezone=Asia/Seoul&useUnicode=true&characterEncoding=utf8
       SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME}
       SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD}
@@ -182,7 +244,12 @@ services:
       SPRING_DATA_MONGODB_URI: mongodb://mongodb:27017/arcane_match
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       MODELING_PYTHON_URL: http://ai-server:8864
-      MODELING_TRANSPORT: ${MODELING_TRANSPORT:-kafka}
+      ARCANE_ADMIN_WORKER_BASE_URL: http://worker-server:7749
+      ARCANE_ADMIN_GATEWAY_BASE_URL: http://match-gateway:8090
+      RIOT_MATCH_BASE_URL: http://match-gateway:8090/interactive
+      RIOT_GATEWAY_KEY_SELECTION: "${RIOT_GATEWAY_KEY_SELECTION:-false}"
+      RIOT_MATCH_KEY_SLOT: "${RIOT_MATCH_KEY_SLOT:-1}"
+      MODELING_TRANSPORT: ${MODELING_TRANSPORT:-http}
       MODELING_KAFKA_TIMEOUT_MS: ${MODELING_KAFKA_TIMEOUT_MS:-3000}
       ELASTICSEARCH_URL: http://elasticsearch:9200
       APP_CORS_ALLOWED_ORIGIN_PATTERNS: ${APP_CORS_ALLOWED_ORIGIN_PATTERNS}
@@ -192,6 +259,8 @@ services:
       JWT_EXPIRATION: ${JWT_EXPIRATION}
       JWT_PASSWORD: ${JWT_PASSWORD}
       RIOT_API_KEY: ${RIOT_API_KEY}
+      RIOT_API_KEY_2: ${RIOT_API_KEY_2:-}
+      RIOT_MATCH_FAILOVER_ENABLED: "${RIOT_MATCH_FAILOVER_ENABLED:-false}"
       RIOT_PATCH_VERSION: ${RIOT_PATCH_VERSION}
       AWS_REGION: ${AWS_REGION}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
@@ -209,10 +278,20 @@ services:
       SERVER_FORWARD_HEADERS_STRATEGY: framework
       ARCANE_ADMIN_API_LOG_DIR: /app/logs
       ARCANE_ADMIN_WORKER_LOG_DIR: /app/worker-logs
+      ARCANE_ADMIN_GATEWAY_LOG_DIR: /app/gateway-logs
     volumes:
       - ./backend/Arcane_Backend/logs:/app/logs
       - ./worker/logs:/app/worker-logs:ro
+      - gateway-logs:/app/gateway-logs:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 120s
+      retries: 4
     depends_on:
+      match-gateway:
+        condition: service_healthy
       arcane-db:
         condition: service_healthy
       redis:
@@ -224,15 +303,18 @@ services:
       elasticsearch:
         condition: service_started
       ai-server:
-        condition: service_started
+        condition: service_healthy
 
   worker-server:
     image: ${ARCANE_WORKER_IMAGE:-arcane-worker:ec2}
     container_name: arcane-worker
     restart: unless-stopped
+    mem_limit: ${WORKER_MEM_LIMIT:-2g}
     expose:
       - "7749"
     environment:
+      JAVA_OPTS: ${WORKER_JAVA_OPTS:--XX:MaxRAMPercentage=65}
+      MODELING_PYTHON_URL: http://ai-server:8864
       SPRING_DATASOURCE_URL: jdbc:mysql://arcane-db:3306/arcane_db?serverTimezone=Asia/Seoul&useUnicode=true&characterEncoding=utf8
       SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME}
       SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD}
@@ -241,10 +323,23 @@ services:
       SPRING_DATA_MONGODB_URI: mongodb://mongodb:27017/arcane_match
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       RIOT_API_KEY: ${RIOT_API_KEY}
+      RIOT_API_KEY_2: ${RIOT_API_KEY_2:-}
+      RIOT_MATCH_FAILOVER_ENABLED: "${RIOT_MATCH_FAILOVER_ENABLED:-false}"
+      RIOT_WORKER_MATCH_SHORT_LIMIT: "${RIOT_WORKER_MATCH_SHORT_LIMIT:-20}"
+      RIOT_WORKER_MATCH_LONG_LIMIT: "${RIOT_WORKER_MATCH_LONG_LIMIT:-100}"
+      RIOT_WORKER_MATCH_BUDGET_NAMESPACE: "${RIOT_WORKER_MATCH_BUDGET_NAMESPACE:-arcane}"
       RIOT_PATCH_VERSION: ${RIOT_PATCH_VERSION}
     volumes:
       - ./worker/logs:/app/logs
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7749/actuator/health/readiness"]
+      interval: 15s
+      timeout: 5s
+      start_period: 120s
+      retries: 4
     depends_on:
+      ai-server:
+        condition: service_healthy
       arcane-db:
         condition: service_healthy
       redis:
@@ -255,6 +350,7 @@ services:
         condition: service_started
 
 volumes:
+  gateway-logs:
   arcane-db-data:
   arcane-mongo-data:
   arcane-redis-data:

@@ -13,7 +13,7 @@ import {
   startOAuthLink,
   updateStoredUserNickName,
   updateStoredUserRole,
-} from "@/lib/mockAuth";
+} from "@/lib/auth";
 import type { AuthProvider } from "@/types/community";
 
 type MeProfile = {
@@ -39,7 +39,7 @@ const PROVIDERS: Array<{
     label: "Google",
     description: "Google 계정을 Arcane 계정에 연결",
     mark: "G",
-    className: "bg-white text-[#69324b] ring-[#ffd1e3]",
+    className: "bg-white text-ink ring-line",
   },
   {
     provider: "naver",
@@ -177,10 +177,10 @@ export default function MyPage() {
 
   if (isLoading) {
     return (
-      <main className="min-h-[calc(100vh-5rem)] px-4 py-14 text-[#69324b]">
-        <section className="mx-auto flex max-w-[34rem] flex-col items-center rounded-[2rem] bg-white/90 px-8 py-12 shadow-[0_28px_80px_rgba(205,79,134,0.16)] ring-1 ring-[#ffd1e3]/70">
-          <Loader2 className="h-10 w-10 animate-spin text-[#e75491]" />
-          <p className="mt-4 text-sm font-black text-[#a76886]">내 정보를 불러오는 중입니다.</p>
+      <main className="min-h-[calc(100vh-4rem)] px-4 py-14 text-ink">
+        <section className="mx-auto flex max-w-[34rem] flex-col items-center rounded-xl bg-white px-8 py-12 ring-1 ring-line">
+          <Loader2 className="h-10 w-10 animate-spin text-primary" />
+          <p className="mt-4 text-sm font-semibold text-muted">내 정보를 불러오는 중입니다.</p>
         </section>
       </main>
     );
@@ -188,13 +188,13 @@ export default function MyPage() {
 
   if (!profile) {
     return (
-      <main className="min-h-[calc(100vh-5rem)] px-4 py-14 text-[#69324b]">
-        <section className="mx-auto max-w-[34rem] rounded-[2rem] bg-white/90 px-8 py-12 text-center shadow-[0_28px_80px_rgba(205,79,134,0.16)] ring-1 ring-[#ffd1e3]/70">
-          <h1 className="text-2xl font-black">내 정보를 볼 수 없습니다</h1>
-          <p className="mt-3 text-sm font-bold text-[#a76886]">{message}</p>
+      <main className="min-h-[calc(100vh-4rem)] px-4 py-14 text-ink">
+        <section className="mx-auto max-w-[34rem] rounded-xl bg-white px-8 py-12 text-center ring-1 ring-line">
+          <h1 className="text-2xl font-bold">내 정보를 볼 수 없습니다</h1>
+          <p className="mt-3 text-sm font-medium text-muted">{message}</p>
           <Link
             href="/"
-            className="mt-6 inline-flex h-12 items-center justify-center rounded-full bg-[#f45f9c] px-6 text-sm font-black text-white shadow-[0_14px_30px_rgba(231,84,145,0.24)]"
+            className="mt-6 inline-flex h-12 items-center justify-center rounded-md bg-primary px-6 text-sm font-semibold text-white"
           >
             메인으로
           </Link>
@@ -204,14 +204,14 @@ export default function MyPage() {
   }
 
   return (
-    <main className="min-h-[calc(100vh-5rem)] px-4 py-10 text-[#69324b] lg:py-14">
+    <main className="min-h-[calc(100vh-4rem)] px-4 py-10 text-ink lg:py-14">
       <section className="mx-auto grid max-w-[72rem] gap-5 lg:grid-cols-[0.9fr_1.1fr]">
-        <div className="rounded-[2rem] bg-white/92 p-6 shadow-[0_28px_80px_rgba(205,79,134,0.14)] ring-1 ring-[#ffd1e3]/75">
-          <div className="inline-flex rounded-full bg-[#fff0f7] px-3 py-1 text-xs font-black text-[#e75491] ring-1 ring-[#ffd1e3]">
+        <div className="rounded-xl bg-white p-6 ring-1 ring-line">
+          <div className="inline-flex rounded-md bg-tint px-3 py-1 text-xs font-semibold text-primary ring-1 ring-line">
             My Arcane
           </div>
           <div className="mt-7 flex items-center gap-5">
-            <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-[1.75rem] bg-[#fff0f7] shadow-[0_16px_34px_rgba(205,79,134,0.16)] ring-1 ring-[#ffd1e3]">
+            <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-tint ring-1 ring-line">
               <ExternalImage
                 src={profile.profileImage}
                 alt="프로필 이미지"
@@ -219,34 +219,34 @@ export default function MyPage() {
                 height={96}
                 sizes="96px"
                 className="h-full w-full object-cover"
-                fallback={<UserRound className="h-10 w-10 text-[#e75491]" />}
+                fallback={<UserRound className="h-10 w-10 text-primary" />}
               />
             </div>
             <div className="min-w-0">
-              <h1 className="break-keep text-3xl font-black">{profile.nickName}</h1>
-              <p className="mt-2 break-all text-sm font-bold text-[#a76886]">{profile.email ?? "이메일 정보 없음"}</p>
+              <h1 className="break-keep text-3xl font-bold">{profile.nickName}</h1>
+              <p className="mt-2 break-all text-sm font-medium text-muted">{profile.email ?? "이메일 정보 없음"}</p>
             </div>
           </div>
 
-          <div className="mt-7 grid gap-3 rounded-[1.5rem] bg-[#fff7fb] p-4 ring-1 ring-[#ffd1e3]/70">
+          <div className="mt-7 grid gap-3 rounded-xl bg-subtle p-4 ring-1 ring-line">
             <div>
-              <p className="text-xs font-black text-[#a76886]">내부 로그인 ID</p>
-              <p className="mt-1 break-all text-sm font-black">{profile.loginId}</p>
+              <p className="text-xs font-semibold text-muted">내부 로그인 ID</p>
+              <p className="mt-1 break-all text-sm font-semibold">{profile.loginId}</p>
             </div>
             <div>
-              <p className="text-xs font-black text-[#a76886]">연결된 소셜 로그인</p>
+              <p className="text-xs font-semibold text-muted">연결된 소셜 로그인</p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {profile.connectedProviders.length > 0 ? (
                   profile.connectedProviders.map((provider) => (
                     <span
                       key={provider}
-                      className="rounded-full bg-white px-3 py-1 text-xs font-black text-[#e75491] ring-1 ring-[#ffd1e3]"
+                      className="rounded-md bg-white px-3 py-1 text-xs font-semibold text-primary ring-1 ring-line"
                     >
                       {provider === "google" ? "Google" : "Naver"}
                     </span>
                   ))
                 ) : (
-                  <span className="text-sm font-bold text-[#a76886]">아직 연결된 소셜 계정이 없습니다.</span>
+                  <span className="text-sm font-medium text-muted">아직 연결된 소셜 계정이 없습니다.</span>
                 )}
               </div>
             </div>
@@ -256,25 +256,26 @@ export default function MyPage() {
         <div className="grid gap-5">
           <form
             onSubmit={handleSubmit}
-            className="rounded-[2rem] bg-white/92 p-6 shadow-[0_24px_70px_rgba(205,79,134,0.12)] ring-1 ring-[#ffd1e3]/75"
+            className="rounded-xl bg-white p-6 ring-1 ring-line"
           >
-            <h2 className="text-xl font-black">별명 변경</h2>
-            <p className="mt-2 text-sm font-bold text-[#a76886]">
+            <h2 className="text-xl font-bold">별명 변경</h2>
+            <p className="mt-2 text-sm font-medium text-muted">
               공략, 댓글, 채팅에서 표시되는 이름입니다.
             </p>
             <input
               value={nickName}
               onChange={(event) => setNickName(event.target.value)}
               maxLength={20}
-              className="mt-5 h-14 w-full rounded-[1.25rem] border border-[#ffd1e3] bg-[#fffafd] px-5 text-lg font-black outline-none transition-colors placeholder:text-[#bd7b98] focus:border-[#f45f9c] focus:ring-4 focus:ring-[#ffe0ee]"
+              className="mt-5 h-14 w-full rounded-lg border border-line bg-subtle px-5 text-lg font-bold outline-none transition-colors placeholder:text-faint focus:border-primary focus:ring-4 focus:ring-tint-strong"
               placeholder="2자 이상 20자 이하"
+              aria-label="별명"
             />
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm font-bold text-[#a76886]">{message || "변경할 별명을 입력해주세요."}</p>
+              <p className="text-sm font-medium text-muted">{message || "변경할 별명을 입력해주세요."}</p>
               <button
                 type="submit"
                 disabled={!canSave}
-                className="inline-flex h-12 items-center gap-2 rounded-full bg-[#f45f9c] px-5 text-sm font-black text-white shadow-[0_14px_30px_rgba(231,84,145,0.22)] transition-all enabled:hover:-translate-y-0.5 enabled:hover:bg-[#e75491] disabled:cursor-not-allowed disabled:bg-[#f6bed5] disabled:shadow-none"
+                className="inline-flex h-12 items-center gap-2 rounded-md bg-primary px-5 text-sm font-semibold text-white transition-all enabled:hover:bg-primary disabled:cursor-not-allowed disabled:bg-primary-line"
               >
                 {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                 저장
@@ -282,9 +283,9 @@ export default function MyPage() {
             </div>
           </form>
 
-          <section className="rounded-[2rem] bg-white/92 p-6 shadow-[0_24px_70px_rgba(205,79,134,0.12)] ring-1 ring-[#ffd1e3]/75">
-            <h2 className="text-xl font-black">소셜 로그인 연동</h2>
-            <p className="mt-2 break-keep text-sm font-bold leading-6 text-[#a76886]">
+          <section className="rounded-xl bg-white p-6 ring-1 ring-line">
+            <h2 className="text-xl font-bold">소셜 로그인 연동</h2>
+            <p className="mt-2 break-keep text-sm font-medium leading-6 text-muted">
               여기서 추가 로그인하면 새 계정을 만드는 게 아니라 현재 Arcane 계정에 소셜 계정을 연결합니다.
             </p>
             <div className="mt-5 grid gap-3 sm:grid-cols-2">
@@ -298,18 +299,18 @@ export default function MyPage() {
                     type="button"
                     disabled={isConnected || linkingProvider !== null}
                     onClick={() => handleLinkProvider(item.provider)}
-                    className={`flex min-h-24 items-center gap-4 rounded-[1.5rem] px-4 py-4 text-left shadow-[0_14px_30px_rgba(205,79,134,0.10)] ring-1 transition-all enabled:hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-70 ${item.className}`}
+                    className={`flex min-h-24 items-center gap-4 rounded-xl px-4 py-4 text-left ring-1 transition-all disabled:cursor-not-allowed disabled:opacity-70 ${item.className}`}
                   >
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/90 text-lg font-black text-[#e75491] shadow-inner">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-lg font-bold text-primary">
                       {item.mark}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-2 text-base font-black">
+                      <span className="flex items-center gap-2 text-base font-bold">
                         {item.label}
                         {isConnected && <CheckCircle2 className="h-4 w-4" />}
                         {isLinking && <Loader2 className="h-4 w-4 animate-spin" />}
                       </span>
-                      <span className="mt-1 block text-xs font-bold opacity-75">
+                      <span className="mt-1 block text-xs font-medium opacity-75">
                         {isConnected ? "이미 연동됨" : item.description}
                       </span>
                     </span>

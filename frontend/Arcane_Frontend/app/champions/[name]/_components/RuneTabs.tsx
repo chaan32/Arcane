@@ -85,7 +85,7 @@ export function RuneTabs({ builds, runeTree, statPerks }: RuneTabsProps) {
 
   if (builds.length === 0) {
     return (
-      <div className="flex min-h-[8rem] items-center justify-center rounded-[0.75rem] border border-[#ffd1e3] bg-[#fff7fb] text-d-body3-r text-[#a76886]">
+      <div className="flex min-h-[8rem] items-center justify-center rounded-md border border-line bg-subtle text-d-body3-r text-muted">
         룬 분석 데이터가 없습니다.
       </div>
     );
@@ -93,7 +93,7 @@ export function RuneTabs({ builds, runeTree, statPerks }: RuneTabsProps) {
 
   if (runeTree.length === 0) {
     return (
-      <div className="flex min-h-[8rem] items-center justify-center rounded-[0.75rem] border border-[#ffd1e3] bg-[#fff7fb] text-d-body3-r text-[#a76886]">
+      <div className="flex min-h-[8rem] items-center justify-center rounded-md border border-line bg-subtle text-d-body3-r text-muted">
         룬 트리 데이터를 불러오는 중입니다.
       </div>
     );
@@ -101,17 +101,17 @@ export function RuneTabs({ builds, runeTree, statPerks }: RuneTabsProps) {
 
   return (
     <div className="flex flex-col gap-[1.25rem]">
-      <div className="flex items-center justify-between gap-[0.75rem] rounded-[0.75rem] border border-[#ffd1e3] bg-[#fff0f7] px-[1rem] py-[0.75rem]">
+      <div className="flex items-center justify-between gap-1 rounded-md border border-line bg-tint p-2 sm:gap-[0.75rem] sm:px-[1rem] sm:py-[0.75rem]">
         {runeTree.map((path) => {
           const selected = selectedStyleIds.has(path.id);
 
           return (
             <div
               key={path.id}
-              className={`flex min-w-[5.5rem] flex-1 items-center justify-center gap-[0.5rem] rounded-[0.65rem] px-[0.75rem] py-[0.5rem] transition ${
+              className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md px-1 py-[0.5rem] transition sm:min-w-[5.5rem] sm:flex-row sm:gap-[0.5rem] sm:px-[0.75rem] ${
                 selected
-                  ? "bg-white text-[#69324b] shadow-[0_10px_22px_rgba(244,114,182,0.16)]"
-                  : "text-[#a76886]"
+                  ? "bg-white text-ink"
+                  : "text-muted"
               }`}
             >
               <RuneImage
@@ -162,18 +162,18 @@ function RunePathPanel({
 }) {
   if (!path) {
     return (
-      <div className="flex min-h-[20rem] items-center justify-center rounded-[1rem] border border-[#ffd1e3] bg-[#fff7fb] text-d-body3-r text-[#a76886]">
+      <div className="flex min-h-[20rem] items-center justify-center rounded-lg border border-line bg-subtle text-d-body3-r text-muted">
         룬 경로 데이터가 없습니다.
       </div>
     );
   }
 
   return (
-    <div className="rounded-[1rem] border border-[#ffd1e3] bg-[#fff7fb] p-[1rem] shadow-[0_16px_32px_rgba(244,114,182,0.1)]">
+    <div className="rounded-lg border border-line bg-subtle p-[1rem]">
       <div className="mb-[1rem] flex items-center justify-between">
         <div>
-          <p className="text-d-cap1 text-[#a76886]">{label}</p>
-          <h4 className="text-d-body2 text-[#69324b]">{path.name}</h4>
+          <p className="text-d-cap1 text-muted">{label}</p>
+          <h4 className="text-d-body2 text-ink">{path.name}</h4>
         </div>
         <RuneImage
           alt={path.name}
@@ -187,7 +187,7 @@ function RunePathPanel({
         {path.slots.map((slot) => (
           <div
             key={slot.id}
-            className="grid grid-cols-4 items-center gap-[0.75rem] rounded-[0.75rem] bg-white/80 px-[0.75rem] py-[0.65rem]"
+            className="grid grid-cols-4 items-center gap-[0.75rem] rounded-md bg-white px-[0.75rem] py-[0.65rem]"
           >
             {slot.runes.map((rune) => (
               <RuneChoice
@@ -215,13 +215,13 @@ function RuneChoice({
       <div
         className={`rounded-full p-[0.2rem] transition ${
           selected
-            ? "bg-[#ff7aae] shadow-[0_0_0_3px_rgba(255,122,174,0.22),0_10px_18px_rgba(244,114,182,0.2)]"
-            : "bg-[#f1d6e2]"
+            ? "bg-primary"
+            : "bg-line"
         }`}
       >
         <RuneImage
           alt={rune.name}
-          className={`h-[2.6rem] w-[2.6rem] rounded-full bg-[#2d2130] p-[0.15rem] transition ${
+          className={`h-[2.6rem] w-[2.6rem] rounded-full bg-ink p-[0.15rem] transition ${
             selected ? "opacity-100 grayscale-0" : "opacity-35 grayscale"
           }`}
           icon={rune.icon}
@@ -229,8 +229,8 @@ function RuneChoice({
         />
       </div>
       <span
-        className={`w-full truncate text-[0.7rem] font-bold ${
-          selected ? "text-[#69324b]" : "text-[#b88aa0]"
+        className={`w-full truncate text-[0.7rem] font-medium ${
+          selected ? "text-ink" : "text-faint"
         }`}
       >
         {rune.name}
@@ -247,17 +247,17 @@ function RuneShardPanel({ selectedShardIds }: { selectedShardIds: number[] }) {
   ];
 
   return (
-    <div className="rounded-[1rem] border border-[#ffd1e3] bg-[#fff7fb] p-[1rem] shadow-[0_16px_32px_rgba(244,114,182,0.1)]">
+    <div className="rounded-lg border border-line bg-subtle p-[1rem]">
       <div className="mb-[1rem]">
-        <p className="text-d-cap1 text-[#a76886]">능력치</p>
-        <h4 className="text-d-body2 text-[#69324b]">룬 파편</h4>
+        <p className="text-d-cap1 text-muted">능력치</p>
+        <h4 className="text-d-body2 text-ink">룬 파편</h4>
       </div>
 
       <div className="flex flex-col gap-[0.85rem]">
         {shardRows.map((row, rowIndex) => (
           <div
             key={rowIndex}
-            className="grid grid-cols-3 gap-[0.6rem] rounded-[0.75rem] bg-white/80 px-[0.75rem] py-[0.65rem]"
+            className="grid grid-cols-3 gap-[0.6rem] rounded-md bg-white px-[0.75rem] py-[0.65rem]"
           >
             {row.map((runeId) => {
               const meta = STAT_RUNE_META[runeId];
@@ -267,12 +267,12 @@ function RuneShardPanel({ selectedShardIds }: { selectedShardIds: number[] }) {
                 <div key={`${rowIndex}-${runeId}`} className="flex flex-col items-center gap-[0.35rem]">
                   <div
                     className={`rounded-full p-[0.2rem] transition ${
-                      selected ? "bg-[#36cfc0]" : "bg-[#f1d6e2]"
+                      selected ? "bg-primary" : "bg-line"
                     }`}
                   >
                     <RuneImage
                       alt={meta.label}
-                      className={`h-[2.35rem] w-[2.35rem] rounded-full bg-[#2d2130] p-[0.2rem] transition ${
+                      className={`h-[2.35rem] w-[2.35rem] rounded-full bg-ink p-[0.2rem] transition ${
                         selected ? "opacity-100 grayscale-0" : "opacity-35 grayscale"
                       }`}
                       icon={meta.icon}
@@ -280,8 +280,8 @@ function RuneShardPanel({ selectedShardIds }: { selectedShardIds: number[] }) {
                     />
                   </div>
                   <span
-                    className={`w-full truncate text-center text-[0.68rem] font-bold ${
-                      selected ? "text-[#69324b]" : "text-[#b88aa0]"
+                    className={`w-full truncate text-center text-[0.68rem] font-medium ${
+                      selected ? "text-ink" : "text-faint"
                     }`}
                   >
                     {meta.label}

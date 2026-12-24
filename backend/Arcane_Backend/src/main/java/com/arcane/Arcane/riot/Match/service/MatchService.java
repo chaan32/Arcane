@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.ConcurrencyFailureException;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,6 +41,24 @@ public class MatchService {
 
     public Optional<Match> getMatchByMatchId(String matchId) {
         return matchRepository.findMatchByMatchId(matchId);
+    }
+
+    public Map<String, Match> getMatchesByMatchIds(List<String> matchIds) {
+        Map<String, Match> byId = new HashMap<>();
+        if (!matchIds.isEmpty()) {
+            matchRepository.findAllByMatchIdIn(matchIds).forEach(match -> byId.put(match.getMatchId(), match));
+        }
+        return byId;
+    }
+
+    public List<Match> getRecentStoredMatches(long summonerId) {
+        List<String> ids = matchRepository.findRecentStoredMatchIds(summonerId, PageRequest.of(0, 20));
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        Map<String, Match> byId = new HashMap<>();
+        matchRepository.findAllByMatchIdIn(ids).forEach(match -> byId.put(match.getMatchId(), match));
+        return ids.stream().map(byId::get).filter(Objects::nonNull).toList();
     }
 
     public Match saveIfAbsent(Match newMatch) {

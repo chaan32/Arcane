@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -49,7 +50,9 @@ public class MatchWriteService {
 
         List<MatchParticipant> oldParticipants = existingMatch.getParticipants();
         if (oldParticipants != null && !oldParticipants.isEmpty()) {
-            matchParticipantRepository.deleteAll(oldParticipants);
+            List<MatchParticipant> removed = List.copyOf(oldParticipants);
+            existingMatch.setParticipants(new ArrayList<>());
+            matchParticipantRepository.deleteAll(removed);
             matchParticipantRepository.flush();
         }
 

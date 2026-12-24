@@ -1,8 +1,12 @@
+"use client";
+
+import { useState } from "react";
 import Image from "next/image";
 
 type MatchImageProps = {
   alt: string;
   className?: string;
+  fallbackSrc?: string | null;
   height: number;
   placeholderClassName?: string;
   sizes?: string;
@@ -13,13 +17,19 @@ type MatchImageProps = {
 export function MatchImage({
   alt,
   className,
+  fallbackSrc,
   height,
   placeholderClassName,
   sizes,
   src,
   width,
 }: MatchImageProps) {
-  if (!src) {
+  const [failedSrcs, setFailedSrcs] = useState<string[]>([]);
+  const currentSrc = [src, fallbackSrc].find(
+    (candidate) => candidate && !failedSrcs.includes(candidate)
+  );
+
+  if (!currentSrc) {
     return (
       <div
         aria-label={alt}
@@ -36,7 +46,8 @@ export function MatchImage({
       className={className}
       height={height}
       sizes={sizes ?? `${width}px`}
-      src={src}
+      onError={() => setFailedSrcs((current) => [...current, currentSrc])}
+      src={currentSrc}
       width={width}
     />
   );

@@ -40,7 +40,6 @@ public class GameDataSyncEventConsumer {
                             + " | runes=" + event.runeCount()
             ));
         } catch (Exception e) {
-            ack.acknowledge();
             log.error(ApiLogSupport.api(
                             "게임 데이터 동기화 Kafka",
                             "GameDataSyncEventConsumer.consumeCompleted",
@@ -49,6 +48,7 @@ public class GameDataSyncEventConsumer {
                     ),
                     e
             );
+            throw new IllegalStateException("Kafka result processing failed", e);
         }
     }
 
@@ -69,7 +69,6 @@ public class GameDataSyncEventConsumer {
                     "jobId=" + event.jobId() + " | reason=" + event.reason()
             ));
         } catch (Exception e) {
-            ack.acknowledge();
             log.error(ApiLogSupport.api(
                             "게임 데이터 동기화 Kafka",
                             "GameDataSyncEventConsumer.consumeFailed",
@@ -78,6 +77,7 @@ public class GameDataSyncEventConsumer {
                     ),
                     e
             );
+            throw new IllegalStateException("Kafka result processing failed", e);
         }
     }
 }

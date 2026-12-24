@@ -1,8 +1,8 @@
 import { API_URL } from "@/constants/api";
 import { apiFetch } from "@/services/apiClient";
 import { getDataDragonChampionIconUrl } from "@/services/dataDragonApi";
-import { getAuthToken, isAuthErrorResponse, signOutForAuthError } from "@/lib/mockAuth";
-import type { AuthUser, ChatRoom, GuideComment, GuidePost } from "@/types/community";
+import { getAuthToken, isAuthErrorResponse, signOutForAuthError } from "@/lib/auth";
+import type { AuthUser, ChatMessage, ChatRoom, GuideComment, GuidePost } from "@/types/community";
 
 export const COMMUNITY_CHAT_CHANGE_EVENT = "arcane-community-chat-change";
 
@@ -46,6 +46,14 @@ type BackendGuideSearchResponse = {
   results: BackendGuide[];
 };
 
+type BackendGuidePage = {
+  items: BackendGuide[];
+  page: number;
+  size: number;
+  total: number;
+  hasMore: boolean;
+};
+
 type BackendComment = {
   id: number;
   authorName: string;
@@ -72,6 +80,10 @@ type BackendChatMessage = {
 };
 
 type BackendChatRoom = {
+  historyLoaded?: boolean;
+  hasMore?: boolean;
+  nextBeforeId?: number | string | null;
+  unreadCount?: number | null;
   id: number;
   guideId: number;
   guideTitle: string;
@@ -100,6 +112,10 @@ const authHeaders = () => {
   };
 };
 
+class CommunityRequestError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
 const requestJson = async <T>(path: string, init?: RequestInit): Promise<T> => {
   let response: Response;
 
@@ -110,7 +126,7 @@ const requestJson = async <T>(path: string, init?: RequestInit): Promise<T> => {
   }
 
   const contentType = response.headers.get("content-type") ?? "";
-  const data = contentType.includes("application/json")
+  const data = contentType.includes("application/json") || contentType.includes("+json")
     ? await response.json()
     : await response.text();
 
@@ -123,7 +139,7 @@ const requestJson = async <T>(path: string, init?: RequestInit): Promise<T> => {
       typeof data === "object" && data !== null && "message" in data
         ? String((data as { message?: unknown }).message)
         : "요청을 처리하지 못했습니다.";
-    throw new Error(message);
+    throw new CommunityRequestError(message, response.status);
   }
 
   return data as T;
@@ -161,7 +177,6 @@ const toGuidePost = (guide: BackendGuide): GuidePost => {
     createdAt: guide.createdAt,
     updatedAt: guide.updatedAt ?? guide.createdAt,
     viewCount: guide.views ?? 0,
-    commentCount: 0,
   };
 };
 
@@ -187,6 +202,10 @@ const toChatRoom = (room: BackendChatRoom): ChatRoom => ({
   blocked: Boolean(room.blocked),
   blockedBy: room.blockedBy ? toAuthUser(room.blockedBy) : undefined,
   updatedAt: room.updatedAt,
+  historyLoaded: room.historyLoaded ?? true,
+  hasMore: room.hasMore ?? false,
+  nextBeforeId: room.nextBeforeId == null ? null : String(room.nextBeforeId),
+  unreadCount: room.unreadCount,
   messages: room.messages.map((message) => ({
     id: String(message.id),
     roomId: String(message.roomId),
@@ -198,10 +217,28 @@ const toChatRoom = (room: BackendChatRoom): ChatRoom => ({
 });
 
 export const fetchGuidePosts = async (): Promise<GuidePost[]> => {
-  const guides = await requestJson<BackendGuide[]>("/api/v1/strategy/find/all", {
+  const guides = await requestJson<BackendGuide[]>("/api/v1/guides", {
     cache: "no-store",
   });
   return guides.map(toGuidePost);
+};
+
+export interface GuidePostPage {
+  guides: GuidePost[];
+  total: number;
+  hasMore: boolean;
+}
+
+export const fetchGuidePostPage = async (page: number, size = 20): Promise<GuidePostPage> => {
+  const params = new URLSearchParams({ page: String(page), size: String(size) });
+  const response = await requestJson<BackendGuidePage>(`/api/v1/guides/page?${params.toString()}`, {
+    cache: "no-store",
+  });
+  return {
+    guides: response.items.map(toGuidePost),
+    total: response.total,
+    hasMore: response.hasMore,
+  };
 };
 
 export const searchGuidePosts = async (
@@ -211,20 +248,17 @@ export const searchGuidePosts = async (
 ): Promise<GuidePost[]> => {
   const params = new URLSearchParams({
     keyword,
+    engine,
     limit: String(limit),
   });
-  const path =
-    engine === "database"
-      ? `/api/v1/strategy/search/db?${params.toString()}`
-      : `/api/v1/strategy/search/elasticsearch?${params.toString()}`;
-  const response = await requestJson<BackendGuideSearchResponse>(path, {
+  const response = await requestJson<BackendGuideSearchResponse>(`/api/v1/guides/search?${params.toString()}`, {
     cache: "no-store",
   });
   return response.results.map(toGuidePost);
 };
 
 export const fetchGuidePost = async (guideId: string): Promise<GuidePost> => {
-  const guide = await requestJson<BackendGuide>(`/api/v1/strategy/find/${guideId}`, {
+  const guide = await requestJson<BackendGuide>(`/api/v1/guides/${guideId}`, {
     cache: "no-store",
   });
   return toGuidePost(guide);
@@ -235,7 +269,7 @@ export const createGuidePost = async (input: {
   championId: number;
   markdown: string;
 }): Promise<BackendGuideUpload> =>
-  requestJson<BackendGuideUpload>("/api/v1/strategy/upload", {
+  requestJson<BackendGuideUpload>("/api/v1/guides", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -259,7 +293,7 @@ export const uploadGuideImage = async (file: File): Promise<BackendGuideImageUpl
   });
 
   const contentType = response.headers.get("content-type") ?? "";
-  const data = contentType.includes("application/json")
+  const data = contentType.includes("application/json") || contentType.includes("+json")
     ? await response.json()
     : await response.text();
 
@@ -279,7 +313,7 @@ export const uploadGuideImage = async (file: File): Promise<BackendGuideImageUpl
 };
 
 export const fetchGuideComments = async (guideId: string): Promise<GuideComment[]> => {
-  const comments = await requestJson<BackendComment[]>(`/api/v1/comment/${guideId}/guide`, {
+  const comments = await requestJson<BackendComment[]>(`/api/v1/guides/${guideId}/comments`, {
     cache: "no-store",
   });
   return comments.map((comment) => toGuideComment(guideId, comment));
@@ -289,7 +323,7 @@ export const createGuideComment = async (
   guideId: string,
   content: string
 ): Promise<GuideComment> => {
-  const comment = await requestJson<BackendComment>(`/api/v1/comment/write/guide/${guideId}`, {
+  const comment = await requestJson<BackendComment>(`/api/v1/guides/${guideId}/comments`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -300,17 +334,43 @@ export const createGuideComment = async (
   return toGuideComment(guideId, comment);
 };
 
-export const likeGuideComment = async (commentId: string): Promise<void> => {
-  await requestJson<{ message: string }>(`/api/v1/comment/show/${commentId}/likes`, {
+const REACTION_TOKEN_KEY = "arcane.reactionVisitor";
+let pendingReactionToken: Promise<string> | null = null;
+
+const reactionVisitorToken = async () => {
+  const stored = localStorage.getItem(REACTION_TOKEN_KEY);
+  if (stored) return stored;
+  pendingReactionToken ??= requestJson<{ token: string }>("/api/v1/reactions/visitor", {
     method: "POST",
-  });
+  }).then(({ token }) => {
+    localStorage.setItem(REACTION_TOKEN_KEY, token);
+    return token;
+  }).finally(() => { pendingReactionToken = null; });
+  return pendingReactionToken;
 };
 
-export const dislikeGuideComment = async (commentId: string): Promise<void> => {
-  await requestJson<{ message: string }>(`/api/v1/comment/show/${commentId}/dislikes`, {
+const reactToGuideComment = async (commentId: string, type: "LIKE" | "DISLIKE"): Promise<void> => {
+  const authToken = getAuthToken();
+  const submit = async () => requestJson<{ message: string }>(`/api/v1/comments/${commentId}/reactions`, {
     method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : { "X-Reaction-Token": await reactionVisitorToken() }),
+    },
+    body: JSON.stringify({ type }),
   });
+  try {
+    await submit();
+  } catch (error) {
+    if (authToken || !(error instanceof CommunityRequestError) || error.status !== 428) throw error;
+    localStorage.removeItem(REACTION_TOKEN_KEY);
+    await submit();
+  }
 };
+
+export const likeGuideComment = (commentId: string) => reactToGuideComment(commentId, "LIKE");
+
+export const dislikeGuideComment = (commentId: string) => reactToGuideComment(commentId, "DISLIKE");
 
 export const fetchMyChatRooms = async (): Promise<ChatRoom[]> => {
   const rooms = await requestJson<BackendChatRoom[]>("/api/v1/chat/rooms", {
@@ -318,6 +378,14 @@ export const fetchMyChatRooms = async (): Promise<ChatRoom[]> => {
     cache: "no-store",
   });
   return rooms.map(toChatRoom);
+};
+
+export const fetchChatRoom = async (roomId: string, beforeId?: string): Promise<ChatRoom> => {
+  const room = await requestJson<BackendChatRoom>(`/api/v1/chat/rooms/${roomId}${beforeId ? `?beforeId=${encodeURIComponent(beforeId)}` : ""}`, {
+    headers: authHeaders(),
+    cache: "no-store",
+  });
+  return toChatRoom(room);
 };
 
 export const openGuideChatRoom = async (guideId: string): Promise<ChatRoom> => {
@@ -331,8 +399,8 @@ export const openGuideChatRoom = async (guideId: string): Promise<ChatRoom> => {
 export const sendChatMessage = async (
   roomId: string,
   content: string
-): Promise<ChatRoom> => {
-  const room = await requestJson<BackendChatRoom>(`/api/v1/chat/rooms/${roomId}/messages`, {
+): Promise<ChatMessage> => {
+  const room = await requestJson<BackendChatMessage>(`/api/v1/chat/rooms/${roomId}/messages`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -341,7 +409,7 @@ export const sendChatMessage = async (
     body: JSON.stringify({ content }),
   });
   emitChatChange();
-  return toChatRoom(room);
+  return { ...room, id: String(room.id), roomId: String(room.roomId), sender: toAuthUser(room.sender) };
 };
 
 export const blockChatRoom = async (roomId: string): Promise<ChatRoom> => {

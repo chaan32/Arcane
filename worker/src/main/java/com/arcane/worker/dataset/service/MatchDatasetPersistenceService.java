@@ -4,13 +4,16 @@ import com.arcane.worker.common.logging.WorkerLogSupport;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import java.time.LocalDateTime;
 import java.util.HashSet;
@@ -20,16 +23,29 @@ import java.util.Set;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class MatchDatasetPersistenceService {
     private static final String RAW_COLLECTION = "riot_match_participant_raw";
 
     private final JdbcTemplate jdbcTemplate;
     private final org.springframework.data.mongodb.core.MongoTemplate mongoTemplate;
     private final ObjectMapper objectMapper;
+    private final SummonerIdentityStore summoners;
+    private final TransactionTemplate matchTransaction;
+    private final MatchScoreClient scoreClient;
     private static final int EXPECTED_PARTICIPANT_COUNT = 10;
 
-    @Transactional
+    public MatchDatasetPersistenceService(JdbcTemplate jdbcTemplate,
+            org.springframework.data.mongodb.core.MongoTemplate mongoTemplate, ObjectMapper objectMapper,
+            SummonerIdentityStore summoners, PlatformTransactionManager transactionManager, MatchScoreClient scoreClient) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.mongoTemplate = mongoTemplate;
+        this.objectMapper = objectMapper;
+        this.summoners = summoners;
+        this.scoreClient = scoreClient;
+        this.matchTransaction = new TransactionTemplate(transactionManager);
+    }
+
+
     public PersistResult persist(String matchId, JsonNode match, boolean saveMysql, boolean saveMongo) {
         if (match == null || match.isMissingNode() || match.isNull()) {
             return PersistResult.empty();
@@ -52,12 +68,35 @@ public class MatchDatasetPersistenceService {
             );
         }
 
+        // Resolve shared identities before opening the match transaction so holding its connection
+        // never prevents another request from completing an identity insert.
+        List<Long> summonerIds = new ArrayList<>(participants.size());
+        for (JsonNode participant : participants) {
+            String puuid = text(participant, "puuid");
+            summonerIds.add(saveMysql
+                    ? summoners.findOrCreate(puuid, firstText(participant, "riotIdGameName", "summonerName"),
+                            text(participant, "riotIdTagline"))
+                    : saveMongo ? summoners.findId(puuid).orElse(null) : null);
+        }
+        // Inference runs outside the DB transaction so it cannot hold a connection while waiting.
+        List<Integer> scores = saveMysql ? scoreClient.predict(info, participants) : java.util.Collections.nCopies(participants.size(), null);
+        return matchTransaction.execute(ignored ->
+                writeMatch(matchId, info, participants, summonerIds, scores, saveMysql, saveMongo));
+    }
+
+    private PersistResult writeMatch(String matchId, JsonNode info, JsonNode participants,
+            List<Long> summonerIds, List<Integer> scores, boolean saveMysql, boolean saveMongo) {
         int savedMysqlMatches = saveMysql ? saveMatchInfo(matchId, info) : 0;
         Long matchInfoId = saveMysql ? findMatchInfoId(matchId) : null;
 
         int savedMysqlParticipants = 0;
         int savedMongoParticipants = 0;
         int skippedDuplicateParticipants = 0;
+
+        // 다른 키로 이미 다 저장된 경기면, 같은 사람이 다른 행으로 풀려도 11번째 참가자로 넣지 않는다.
+        List<Long> stored = matchInfoId == null ? List.of() : jdbcTemplate.queryForList(
+                "SELECT summoner_id FROM match_participant WHERE match_id = ?", Long.class, matchInfoId);
+        boolean complete = stored.size() == EXPECTED_PARTICIPANT_COUNT;
 
         for (int index = 0; index < participants.size(); index++) {
             JsonNode participant = participants.get(index);
@@ -66,8 +105,13 @@ public class MatchDatasetPersistenceService {
                 continue;
             }
 
+            Long summonerId = summonerIds.get(index);
+            if (complete && !stored.contains(summonerId)) {
+                skippedDuplicateParticipants++;
+                continue;
+            }
             if (saveMongo) {
-                boolean inserted = saveMongoParticipant(matchId, info, participant, index);
+                boolean inserted = saveMongoParticipant(matchId, info, participant, index, summonerId);
                 if (inserted) {
                     savedMongoParticipants++;
                 } else {
@@ -76,7 +120,7 @@ public class MatchDatasetPersistenceService {
             }
 
             if (saveMysql && matchInfoId != null) {
-                boolean inserted = saveMysqlParticipant(matchInfoId, participant);
+                boolean inserted = saveMysqlParticipant(matchInfoId, participant, summonerId, scores.get(index));
                 if (inserted) {
                     savedMysqlParticipants++;
                 } else {
@@ -145,8 +189,7 @@ public class MatchDatasetPersistenceService {
         );
     }
 
-    private boolean saveMysqlParticipant(Long matchInfoId, JsonNode participant) {
-        Long summonerId = findOrCreateSummoner(participant);
+    private boolean saveMysqlParticipant(Long matchInfoId, JsonNode participant, Long summonerId, Integer score) {
         int inserted = jdbcTemplate.update("""
                         INSERT IGNORE INTO match_participant (
                             assists,
@@ -206,7 +249,7 @@ public class MatchDatasetPersistenceService {
                 kda(participant),
                 intValue(participant, "kills"),
                 matchInfoId,
-                0,
+                score,
                 intValue(participant, "pentaKills"),
                 participant.path("perks").toString(),
                 intValue(participant, "quadraKills"),
@@ -219,7 +262,7 @@ public class MatchDatasetPersistenceService {
                 intValue(participant, "summoner1Id"),
                 intValue(participant, "summoner2Casts"),
                 intValue(participant, "summoner2Id"),
-                0,
+                score,
                 text(participant, "teamPosition"),
                 longValue(participant, "totalDamageDealtToChampions"),
                 longValue(participant, "totalDamageTaken"),
@@ -231,48 +274,22 @@ public class MatchDatasetPersistenceService {
                 intValue(participant, "wardsPlaced"),
                 boolValue(participant, "win")
         );
+        if (inserted == 0 && score != null) {
+            // A replay repairs missing scores without replacing calculated scores (including zero).
+            jdbcTemplate.update("UPDATE match_participant SET our_score=?, team_luck_score=? WHERE match_id=? AND summoner_id=? AND our_score IS NULL",
+                    score, score, matchInfoId, summonerId);
+        }
         return inserted == 1;
     }
 
-    private Long findOrCreateSummoner(JsonNode participant) {
+    private boolean saveMongoParticipant(String matchId, JsonNode info, JsonNode participant, int index, Long summonerId) {
         String puuid = text(participant, "puuid");
-        String gameName = firstText(participant, "riotIdGameName", "summonerName");
-        String tagLine = text(participant, "riotIdTagline");
-        String trimmedGameName = gameName == null ? null : gameName.replace(" ", "");
-
-        jdbcTemplate.update("""
-                        INSERT IGNORE INTO summoner (
-                            puuid,
-                            game_name,
-                            tag_line,
-                            trimmed_game_name,
-                            create_at,
-                            update_at
-                        )
-                        VALUES (?, ?, ?, ?, ?, ?)
-                        """,
-                puuid,
-                gameName,
-                tagLine,
-                trimmedGameName,
-                LocalDateTime.now(),
-                LocalDateTime.now()
-        );
-
-        return jdbcTemplate.queryForObject(
-                "SELECT id FROM summoner WHERE puuid = ?",
-                Long.class,
-                puuid
-        );
-    }
-
-    private boolean saveMongoParticipant(String matchId, JsonNode info, JsonNode participant, int index) {
-        String puuid = text(participant, "puuid");
-        String documentId = matchId + ":" + puuid;
+        String legacyId = matchId + ":" + puuid;
+        String documentId = summonerId == null ? legacyId : matchId + ":summoner:" + summonerId;
 
         org.springframework.data.mongodb.core.query.Query query =
                 new org.springframework.data.mongodb.core.query.Query(
-                        org.springframework.data.mongodb.core.query.Criteria.where("_id").is(documentId)
+                        org.springframework.data.mongodb.core.query.Criteria.where("_id").in(documentId, legacyId)
                 );
         if (mongoTemplate.exists(query, RAW_COLLECTION)) {
             return false;
@@ -283,6 +300,7 @@ public class MatchDatasetPersistenceService {
             document.put("_id", documentId);
             document.put("matchId", matchId);
             document.put("puuid", puuid);
+            document.put("summonerId", summonerId);
             document.put("participantIndex", index);
             document.put("riotIdGameName", firstText(participant, "riotIdGameName", "summonerName"));
             document.put("riotIdTagline", text(participant, "riotIdTagline"));

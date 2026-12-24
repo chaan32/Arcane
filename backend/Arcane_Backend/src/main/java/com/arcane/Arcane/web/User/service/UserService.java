@@ -16,13 +16,13 @@ import com.arcane.Arcane.web.User.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+import com.arcane.Arcane.web.User.dto.response.UserResponses;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.Optional;
 
 @Service
@@ -35,67 +35,49 @@ public class UserService {
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
 
-    public Boolean enrollV1(UserSignUpRequestDto dto){
-        User user = User.of(dto, passwordEncoder);
-        User save = userRepository.save(user);
-        return save!=null;
-    }
-    public Boolean enrollV2(UserSignUpRequestDto dto) throws IsPresentLoginId {
-        // 사전 체크
-        if (!checkPossibleByGameNameAndLoginId(dto)) {
-            throw new CannotSignUp("아이디 중복 확인 또는 소환사명 인증을 먼저 진행해주세요.");
+    public void enroll(UserSignUpRequestDto request) throws IsPresentLoginId, CannotFoundSummoner {
+        String loginId = request.getLoginId().trim();
+        String nickname = request.getNickName().trim();
+        if (request.getLoginPw().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+            throw new CannotSignUp("비밀번호는 UTF-8 기준 72바이트 이하여야 합니다.");
         }
-
-        // 아이디 중복 예외를 직접 던짐
-        if (loginIdCheckV1(dto.getLoginId())) {
+        if (userRepository.findByLoginId(loginId).isPresent()) {
             throw new IsPresentLoginId("이미 사용 중인 아이디입니다.");
         }
-
-        // loginId가 null인 경우를 방지하기 위해 추가
-        if (dto.getLoginId() == null || dto.getLoginId().isBlank()) {
-            throw new CannotSignUp("필수 입력 값이 누락 되었습니다.");
+        if (userRepository.findByNickName(nickname).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다.");
         }
-
-        User user = User.of(dto, passwordEncoder);
-        userRepository.save(user);
-
-        return true;
+        RiotAccountDto account = gameNameCheck(request.getGameName().trim(), request.getTagLine().trim());
+        if (account == null || account.getPuuid() == null || account.getPuuid().isBlank()
+                || account.getGameName() == null || account.getTagLine() == null) {
+            throw new CannotSignUp("라이엇 계정을 확인하지 못했습니다.");
+        }
+        try {
+            userRepository.saveAndFlush(User.localAccount(loginId, passwordEncoder.encode(request.getLoginPw()),
+                    nickname, account.getGameName(), account.getTagLine(), account.getPuuid()));
+        } catch (org.springframework.dao.DataIntegrityViolationException conflict) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 아이디 또는 닉네임입니다.", conflict);
+        }
     }
 
-    public Map<String, Object> login(UserLoginRequestDto dto) {
-        Optional<User> user0 = userRepository.findByLoginId(dto.getLoginId());
-        Map<String, Object> response = new HashMap<>();
-
-        if (!user0.isPresent()) {
-            response.put("status", HttpStatus.UNAUTHORIZED.value());
-            response.put("message", "Invalid Id");
-            response.put("login", false);
-            return response;
+    public UserResponses.Login login(UserLoginRequestDto dto) {
+        User user = userRepository.findByLoginId(dto.getLoginId()).orElse(null);
+        if (user == null) {
+            throw invalidLogin("아이디 또는 비밀번호가 올바르지 않습니다.");
         }
-
-
-        User user = user0.get();
-
-
-        if (user == null
-                || user.getLoginPw() == null
+        if (user.getLoginPw() == null || dto.getLoginPw() == null
                 || User.OAUTH_PASSWORD_PLACEHOLDER.equals(user.getLoginPw())
-                || !passwordEncoder.matches(dto.getLoginPw(), user.getLoginPw())){
-            response.put("status", HttpStatus.UNAUTHORIZED.value());
-            response.put("message", "Incorrect login or password");
-            response.put("login", false);
-            return response;
+                || !passwordEncoder.matches(dto.getLoginPw(), user.getLoginPw())) {
+            throw invalidLogin("아이디 또는 비밀번호가 올바르지 않습니다.");
         }
+        return new UserResponses.Login(user.getId(), jwtUtil.createToken(user),
+                "Login Success", true, user.getNickName(), user.getRole().name());
+    }
 
-        // Role로 전달하도록 수정
-        String token = jwtUtil.createToken(user.getLoginId(), user.getRole());
-        response.put("user_id", user.getId());
-        response.put("token", token);
-        response.put("message", "Login Success");
-        response.put("login", true);
-        response.put("nickName", user.getNickName());
-        response.put("role", user.getRole().name());
-        return response;
+    private ResponseStatusException invalidLogin(String message) {
+        var failure = new ResponseStatusException(HttpStatus.UNAUTHORIZED, message);
+        failure.getBody().setProperty("login", false);
+        return failure;
     }
 
     public Boolean loginIdCheckV1(String loginId){
@@ -124,6 +106,11 @@ public class UserService {
         return userRepository.findByLoginId(loginId);
     }
 
+    @Transactional
+    public void revokeTokens(String loginId) {
+        getCurrentUser(loginId).revokeTokens();
+    }
+
     @Transactional(readOnly = true)
     public User getCurrentUser(String loginId) {
         if (loginId == null || loginId.isBlank()) {
@@ -143,7 +130,7 @@ public class UserService {
 
     @Transactional
     public User upsertOAuthUser(OAuthProvider provider, String providerId, String email, String nickName, String profileImage) {
-        log.info("OAuth login start: provider={}, email={}", provider, email);
+        log.info("OAuth login start: provider={}", provider);
 
         // 1. 이미 연결된 OAuth 계정인지 먼저 확인한다.
         // 예: GOOGLE + google-sub-123 이 oauth_accounts에 있으면 그 row가 가리키는 User가 실제 로그인 유저다.
@@ -158,25 +145,7 @@ public class UserService {
             return user;
         }
 
-        // 2. 처음 보는 OAuth 계정이면 email로 기존 User를 찾는다.
-        // Google과 Naver가 같은 이메일을 내려주면 같은 User에 OAuthAccount만 하나 더 연결된다.
-        Optional<User> matchedUserByEmail = findUserByOAuthEmail(email);
-        User user;
-        if (matchedUserByEmail.isPresent()) {
-            user = matchedUserByEmail.get();
-            user.updateOAuthProfile(email, nickName, profileImage);
-            log.info("OAuth email matched existing user: provider={}, userId={}, email={}", provider, user.getId(), email);
-        } else {
-            user = userRepository.save(User.oauth(provider, providerId, email, nickName, profileImage));
-            log.info("OAuth created new user: provider={}, userId={}, email={}", provider, user.getId(), email);
-        }
-
-        // 3. 같은 User에 같은 provider가 이미 연결되어 있으면 providerId가 다른 계정을 덮어쓰지 않는다.
-        // 예: 이미 Naver A가 연결된 User에 Naver B가 같은 이메일로 들어오면 데이터가 꼬일 수 있어서 막는다.
-        oAuthAccountRepository.findByUserAndProvider(user, provider)
-                .ifPresent(existingAccount -> {
-                    throw new IllegalStateException("This user already has a different OAuth account for provider: " + provider);
-                });
+        User user = userRepository.save(User.oauth(provider, providerId, email, nickName, profileImage));
 
         // 4. OAuth 계정 식별 정보는 users가 아니라 oauth_accounts에 저장한다.
         oAuthAccountRepository.save(OAuthAccount.of(user, provider, providerId, email, profileImage));
@@ -196,7 +165,7 @@ public class UserService {
         if (savedOAuthAccount.isPresent()) {
             OAuthAccount oAuthAccount = savedOAuthAccount.get();
             if (!oAuthAccount.getUser().getId().equals(currentUser.getId())) {
-                return mergeOAuthAccountIntoCurrentUser(currentUser, oAuthAccount, email, nickName, profileImage);
+                throw new IllegalStateException("이미 다른 ARCANE 계정에 연결된 소셜 계정입니다.");
             }
 
             oAuthAccount.updateProfile(email, profileImage);
@@ -214,58 +183,6 @@ public class UserService {
         oAuthAccountRepository.save(OAuthAccount.of(currentUser, provider, providerId, email, profileImage));
         log.info("OAuth linked to current user: provider={}, userId={}", provider, currentUser.getId());
         return currentUser;
-    }
-
-    private User mergeOAuthAccountIntoCurrentUser(
-            User currentUser,
-            OAuthAccount linkedOAuthAccount,
-            String email,
-            String nickName,
-            String profileImage
-    ) {
-        User sourceUser = linkedOAuthAccount.getUser();
-        List<OAuthAccount> sourceOAuthAccounts = oAuthAccountRepository.findAllByUser(sourceUser);
-
-        oAuthAccountRepository.findByUserAndProvider(currentUser, linkedOAuthAccount.getProvider())
-                .ifPresent(existingAccount -> {
-                    throw new IllegalStateException("현재 계정에 이미 같은 소셜 provider가 연결되어 있습니다: " + linkedOAuthAccount.getProvider());
-                });
-
-        linkedOAuthAccount.updateProfile(email, profileImage);
-        linkedOAuthAccount.reassignUser(currentUser);
-        currentUser.updateOAuthProfile(email, nickName, profileImage);
-
-        for (OAuthAccount sourceOAuthAccount : sourceOAuthAccounts) {
-            if (sourceOAuthAccount.getId().equals(linkedOAuthAccount.getId())) {
-                continue;
-            }
-
-            boolean currentUserAlreadyHasProvider = oAuthAccountRepository
-                    .findByUserAndProvider(currentUser, sourceOAuthAccount.getProvider())
-                    .isPresent();
-            if (!currentUserAlreadyHasProvider) {
-                sourceOAuthAccount.reassignUser(currentUser);
-            }
-        }
-
-        log.info(
-                "OAuth accounts merged into current user: sourceUserId={}, targetUserId={}, linkedProvider={}",
-                sourceUser.getId(),
-                currentUser.getId(),
-                linkedOAuthAccount.getProvider()
-        );
-        return currentUser;
-    }
-
-    private Optional<User> findUserByOAuthEmail(String email) {
-        if (email == null || email.isBlank()) {
-            return Optional.empty();
-        }
-        return userRepository.findByEmail(email);
-    }
-
-    private boolean checkPossibleByGameNameAndLoginId(UserSignUpRequestDto dto){
-        return dto.getIsPresentGameName() == true && dto.getIsPresentId() == false && dto.getIsPresentNickName() == false;
     }
 
     public boolean checkPossibleUsingNickName(String nickName) {

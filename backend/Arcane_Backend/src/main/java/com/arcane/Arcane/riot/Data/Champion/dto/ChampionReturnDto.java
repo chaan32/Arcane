@@ -1,6 +1,7 @@
 package com.arcane.Arcane.riot.Data.Champion.dto;
 
 import com.arcane.Arcane.riot.Data.Champion.*;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
@@ -19,9 +20,9 @@ public class ChampionReturnDto {
     private String version;
     private List<String> tags;
 
-    private ChampionInfo info;
-    private ChampionStats stats;
-    private ChampionPassive passive;
+    private InfoDto info;
+    private StatsDto stats;
+    private PassiveDto passive;
 
     private List<SpellDto> spells;
     private List<SkinDto> skins;
@@ -40,9 +41,9 @@ public class ChampionReturnDto {
             this.tags = List.of(entity.getTags().split(","));
         }
 
-        this.info = entity.getInfo();
-        this.stats = entity.getStats();
-        this.passive = entity.getPassive();
+        this.info = InfoDto.from(entity.getInfo());
+        this.stats = StatsDto.from(entity.getStats());
+        this.passive = PassiveDto.from(entity.getPassive());
 
         this.spells = entity.getSpells().stream()
                 .map(SpellDto::new)
@@ -52,6 +53,67 @@ public class ChampionReturnDto {
         this.skins = entity.getSkins().stream()
                 .map(SkinDto::new)
                 .collect(Collectors.toList());
+    }
+
+    public record InfoDto(Byte attack, Byte defense, Byte magic, Byte difficulty) {
+        static InfoDto from(ChampionInfo value) {
+            return value == null ? null : new InfoDto(value.getAttack(), value.getDefense(),
+                    value.getMagic(), value.getDifficulty());
+        }
+    }
+
+    public record PassiveDto(String name, String description, String imageFull) {
+        static PassiveDto from(ChampionPassive value) {
+            return value == null ? null : new PassiveDto(value.getName(), value.getDescription(), value.getImageFull());
+        }
+    }
+
+    public record StatsDto(
+            Double hp,
+            @JsonProperty("hpperlevel") Double hpPerLevel,
+            Double mp,
+            @JsonProperty("mpperlevel") Double mpPerLevel,
+            @JsonProperty("movespeed") Double moveSpeed,
+            Double armor,
+            @JsonProperty("armorperlevel") Double armorPerLevel,
+            @JsonProperty("spellblock") Double spellBlock,
+            @JsonProperty("spellblockperlevel") Double spellBlockPerLevel,
+            @JsonProperty("attackrange") Double attackRange,
+            @JsonProperty("hpregen") Double hpRegen,
+            @JsonProperty("hpregenperlevel") Double hpRegenPerLevel,
+            @JsonProperty("mpregen") Double mpRegen,
+            @JsonProperty("mpregenperlevel") Double mpRegenPerLevel,
+            Double crit,
+            @JsonProperty("critperlevel") Double critPerLevel,
+            @JsonProperty("attackdamage") Double attackDamage,
+            @JsonProperty("attackdamageperlevel") Double attackDamagePerLevel,
+            @JsonProperty("attackspeedperlevel") Double attackSpeedPerLevel,
+            @JsonProperty("attackspeed") Double attackSpeed
+    ) {
+        static StatsDto from(ChampionStats value) {
+            return value == null ? null : new StatsDto(
+                    value.getHp(),
+                    value.getHpPerLevel(),
+                    value.getMp(),
+                    value.getMpPerLevel(),
+                    value.getMoveSpeed(),
+                    value.getArmor(),
+                    value.getArmorPerLevel(),
+                    value.getSpellBlock(),
+                    value.getSpellBlockPerLevel(),
+                    value.getAttackRange(),
+                    value.getHpRegen(),
+                    value.getHpRegenPerLevel(),
+                    value.getMpRegen(),
+                    value.getMpRegenPerLevel(),
+                    value.getCrit(),
+                    value.getCritPerLevel(),
+                    value.getAttackDamage(),
+                    value.getAttackDamagePerLevel(),
+                    value.getAttackSpeedPerLevel(),
+                    value.getAttackSpeed()
+            );
+        }
     }
 
     // 스펠

@@ -31,38 +31,38 @@ export function ItemBuild({ data, laneIndex }: ItemBuildProps) {
 
   return (
     <div className="flex flex-col">
-      <h3 className="mb-[0.75rem] text-d-body3 text-text-default">
+      <h3 className="mb-[0.75rem] text-d-body3 text-ink">
         아이템 구매 TOP 3
       </h3>
       <div className="grid grid-cols-3 gap-[0.75rem]">
         {topItems.length === 0 ? (
-          <div className="col-span-3 flex h-[5.25rem] items-center rounded-[0.875rem] border border-[#ffd1e3] bg-[#fff7fb] px-[1rem] text-d-body3-r text-[#a76886]">
+          <div className="col-span-3 flex h-[5.25rem] items-center rounded-md border border-line bg-subtle px-[1rem] text-d-body3-r text-muted">
             아이템 분석 데이터가 없습니다.
           </div>
         ) : (
           topItems.map((item, index) => (
             <div
               key={`${item.itemId}-${index}`}
-              className="flex min-w-[7rem] flex-col items-center gap-[0.5rem] rounded-[0.875rem] border border-[#ffd1e3] bg-white/95 px-[0.9rem] py-[0.8rem] shadow-[0_12px_24px_rgba(244,114,182,0.10)]"
+              className="flex min-w-[7rem] flex-col items-center gap-[0.5rem] rounded-md border border-line bg-white px-[0.9rem] py-[0.8rem]"
             >
-              <span className="rounded-full bg-[#fff0f7] px-[0.55rem] py-[0.15rem] text-[0.75rem] font-black text-[#e75491]">
+              <span className="rounded-md bg-tint px-[0.55rem] py-[0.15rem] text-[0.75rem] font-semibold text-primary">
                 TOP {index + 1}
               </span>
               <Image
                 src={getDataDragonItemIconUrl(`${item.itemId}.png`, version)}
-                className="h-[3.75rem] w-[3.75rem] rounded-[0.65rem] border border-[#ffd1e3] bg-[#fff0f7]"
+                className="h-[3.75rem] w-[3.75rem] rounded-md border border-line bg-tint"
                 alt={`item-${item.itemId}`}
                 width={64}
                 height={64}
                 sizes="64px"
               />
               {item.pickRate != null && (
-                <span className="text-[0.82rem] font-black text-[#69324b]">
+                <span className="text-[0.82rem] font-semibold text-ink">
                   {Number(item.pickRate).toFixed(1)}%
                 </span>
               )}
               {item.games != null && (
-                <span className="text-[0.72rem] font-bold text-[#a76886]">
+                <span className="text-[0.72rem] font-medium text-muted">
                   {item.games.toLocaleString()}게임
                 </span>
               )}

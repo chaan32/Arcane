@@ -1,24 +1,21 @@
 package com.arcane.Arcane.web.User.domain;
 
 
-import com.arcane.Arcane.web.User.dto.request.UserSignUpRequestDto;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-import org.springframework.security.crypto.password.PasswordEncoder;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import java.util.UUID;
 import java.time.LocalDateTime;
 
 @Entity
 @Table(
         name = "users",
         uniqueConstraints = {
-                @UniqueConstraint(name = "uk_users_login_id", columnNames = "login_id")
+                @UniqueConstraint(name = "uk_users_login_id", columnNames = "login_id"),
+                @UniqueConstraint(name = "uk_users_nick_name", columnNames = "nick_name")
         }
 )
 @Getter
@@ -82,6 +79,9 @@ public class User {
     @Column(nullable = false)
     private Role role;
 
+    @Column(name = "auth_version", length = 36)
+    private String authVersion;
+
     @PrePersist
     protected void onCreate() {
         if (this.role == null) {
@@ -110,20 +110,19 @@ public class User {
         this.updatedAt = LocalDateTime.now();
     }
 
-    public static User of (UserSignUpRequestDto dto, PasswordEncoder encoder) {
-        String trimmedGameName = dto.getGameName().replace(" ", ""); // 공백 제거 버전
-
+    public static User localAccount(String loginId, String passwordHash, String nickname,
+                                    String gameName, String tagLine, String puuid) {
         return User.builder()
-                .loginId(dto.getLoginId())
-                .loginPw(encoder.encode(dto.getLoginPw()))
-                .gameName(dto.getGameName())
-                .trimmedGameName(trimmedGameName)
-                .puuid(dto.getPuuid())
-                .tagLine(dto.getTagLine())
-                .nickName(dto.getNickName())
+                .loginId(loginId)
+                .loginPw(passwordHash)
+                .gameName(gameName)
+                .trimmedGameName(gameName.replace(" ", ""))
+                .puuid(puuid)
+                .tagLine(tagLine)
+                .nickName(nickname)
                 .provider(OAuthProvider.LOCAL)
                 .onboardingCompleted(true)
-                .role(Role.USER) // 기본 역할을 USER로 만들기
+                .role(Role.USER)
                 .build();
     }
 
@@ -135,8 +134,7 @@ public class User {
             throw new IllegalArgumentException("OAuth providerId is required.");
         }
 
-        String loginId = buildOAuthLoginId(provider, providerId, email);
-        String fallbackNickName = provider.name().toLowerCase() + "_" + providerId;
+        String loginId = "oauth_" + UUID.randomUUID();
 
         return User.builder()
                 .loginId(loginId)
@@ -157,7 +155,15 @@ public class User {
     }
 
     public void updateRole(Role role) {
-        this.role = role == null ? Role.USER : role;
+        Role next = role == null ? Role.USER : role;
+        if (this.role != next) {
+            this.role = next;
+            revokeTokens();
+        }
+    }
+
+    public void revokeTokens() {
+        this.authVersion = UUID.randomUUID().toString();
     }
 
     public void completeOnboarding(String nickName) {
@@ -177,35 +183,7 @@ public class User {
         return normalized.substring(0, NICK_NAME_MAX_LENGTH);
     }
 
-    private static String buildOAuthLoginId(OAuthProvider provider, String providerId, String email) {
-        String loginId = hasText(email)
-                ? "oauth_" + sha256(email.trim().toLowerCase())
-                : provider.name().toLowerCase() + "_" + providerId;
-        if (loginId.length() <= LOGIN_ID_MAX_LENGTH) {
-            return loginId;
-        }
-        return provider.name().toLowerCase() + "_" + sha256(providerId);
-    }
-
     private static boolean hasText(String value) {
         return value != null && !value.isBlank();
-    }
-
-    private static String sha256(String value) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] encodedHash = digest.digest(value.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hexString = new StringBuilder();
-            for (byte b : encodedHash) {
-                String hex = Integer.toHexString(0xff & b);
-                if (hex.length() == 1) {
-                    hexString.append('0');
-                }
-                hexString.append(hex);
-            }
-            return hexString.toString();
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 algorithm is not available.", e);
-        }
     }
 }

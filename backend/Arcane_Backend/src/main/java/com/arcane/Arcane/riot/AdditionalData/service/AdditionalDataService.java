@@ -2,6 +2,7 @@ package com.arcane.Arcane.riot.AdditionalData.service;
 
 import com.arcane.Arcane.common.Exception.Fail.TooManyRequestFail;
 import com.arcane.Arcane.common.Exception.RiotAPI.CannotFoundSummoner;
+import com.arcane.Arcane.common.Exception.RiotAPI.RiotInternalError;
 import com.arcane.Arcane.common.Redis.RedisService;
 import com.arcane.Arcane.riot.Ranker.service.RankerService;
 import com.arcane.Arcane.riot.RiotInform.dto.ProfileResDto;
@@ -86,8 +87,8 @@ public class AdditionalDataService {
                     log.warn("API 요청 제한(429). {}초 후 재시도... (시도 {}/3)", 125, i + 1);
                     Thread.sleep(125000);
                 }
-            } catch (CannotFoundSummoner e) {
-                log.info("소환사 정보 없음 (404). 재시도 안 함.");
+            } catch (CannotFoundSummoner | RiotInternalError e) {
+                log.info("소환사 정보를 받지 못함. 재시도 안 함. {}", e.getMessage());
                 return null;
             }
         }

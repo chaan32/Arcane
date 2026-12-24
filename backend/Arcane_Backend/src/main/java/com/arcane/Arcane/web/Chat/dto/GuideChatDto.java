@@ -12,6 +12,9 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 public class GuideChatDto {
+    public record ReadRequest(Long throughMessageId) {}
+    public record ReadReceipt(String type, Long roomId, Long readerId, Long throughMessageId, long unreadCount) {}
+
     @Getter
     @NoArgsConstructor
     public static class SendMessageRequest {
@@ -67,6 +70,27 @@ public class GuideChatDto {
         private String guideTitle;
         private List<UserBriefResponse> participants;
         private List<MessageResponse> messages;
+        @Builder.Default
+        private boolean historyLoaded = true;
+        private Long unreadCount;
+        private boolean hasMore;
+        private Long nextBeforeId;
+
+        public static RoomResponse page(GuideChatRoom room, List<GuideChatMessage> messages, boolean hasMore, long unreadCount) {
+            RoomResponse response = of(room, messages);
+            response.hasMore = hasMore;
+            response.nextBeforeId = hasMore && !messages.isEmpty() ? messages.getFirst().getId() : null;
+            response.unreadCount = unreadCount;
+            return response;
+        }
+
+        public static RoomResponse summary(GuideChatRoom room, GuideChatMessage latest, long unreadCount) {
+            RoomResponse response = of(room, List.of(latest));
+            response.historyLoaded = false;
+            response.unreadCount = unreadCount;
+            return response;
+        }
+
         private boolean blocked;
         private UserBriefResponse blockedBy;
         private LocalDateTime updatedAt;

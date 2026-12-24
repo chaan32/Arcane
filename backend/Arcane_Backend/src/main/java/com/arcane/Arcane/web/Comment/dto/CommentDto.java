@@ -4,6 +4,7 @@ import com.arcane.Arcane.web.Comment.domain.Comment;
 import com.arcane.Arcane.web.User.domain.Role;
 import com.arcane.Arcane.web.User.domain.User;
 import lombok.*;
+import jakarta.validation.constraints.NotBlank;
 
 import java.time.LocalDateTime;
 
@@ -11,6 +12,7 @@ public class CommentDto {
     @Getter
     @Setter
     public static class CommentRequest {
+        @NotBlank(message = "댓글 내용을 입력해 주세요.")
         private String content;
         private Long commentId;
     }

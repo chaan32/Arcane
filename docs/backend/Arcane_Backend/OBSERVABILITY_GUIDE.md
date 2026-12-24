@@ -63,12 +63,12 @@ Grafana는 Prometheus를 datasource로 사용해서 메트릭을 dashboard로 �
 
 ```yaml
 targets:
-  - host.docker.internal:8080
+  - host.docker.internal:8081
 ```
 
 ### Prometheus target이 502 Bad Gateway로 DOWN일 때
 
-Mac에서 Spring Boot를 IntelliJ로 직접 실행하면 Java가 IPv6 쪽으로만 listen해서 Docker 컨테이너의 `host.docker.internal:8080` 접근이 `502 Bad Gateway`로 실패할 수 있다.
+Mac에서 Spring Boot를 IntelliJ로 직접 실행하면 Java가 IPv6 쪽으로만 listen해서 Docker 컨테이너의 `host.docker.internal:8081` 접근이 `502 Bad Gateway`로 실패할 수 있다.
 
 이때는 IntelliJ 실행 설정에 아래 VM option을 추가한다.
 
@@ -84,7 +84,7 @@ IntelliJ 설정 위치:
 4. VM options에 `-Djava.net.preferIPv4Stack=true` 입력
 5. 실행 중인 Spring Boot 앱을 `Stop` 후 다시 `Run`
 
-정상 적용되면 `http://127.0.0.1:8080/actuator/prometheus`와 Prometheus의 `host.docker.internal:8080` scrape가 모두 성공해야 한다.
+정상 적용되면 `http://127.0.0.1:8081/actuator/prometheus`와 Prometheus의 `host.docker.internal:8081` scrape가 모두 성공해야 한다.
 
 백엔드 앱까지 Docker로 실행할 때는 target을 아래처럼 바꾼다.
 

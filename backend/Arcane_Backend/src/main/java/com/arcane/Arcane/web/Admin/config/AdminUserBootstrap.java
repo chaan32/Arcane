@@ -22,8 +22,8 @@ public class AdminUserBootstrap implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         userRepository.findById(ADMIN_USER_ID)
                 .ifPresentOrElse(user -> {
-                    if (user.getRole() == Role.ADMIN) {
-                        log.info("Admin user already configured: userId={}", ADMIN_USER_ID);
+                    if (user.getRole() == Role.ADMIN || user.getAuthVersion() != null) {
+                        log.info("Bootstrap account role already configured: userId={}", ADMIN_USER_ID);
                         return;
                     }
 

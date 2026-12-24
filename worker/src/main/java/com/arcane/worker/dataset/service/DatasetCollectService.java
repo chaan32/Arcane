@@ -103,7 +103,6 @@ public class DatasetCollectService {
                     retryCount.get()
             );
 
-            progressService.markCompleted(event.jobId(), "챌린저 포함 게임 데이터 수집 완료");
             log.info(logMessage(
                     "DatasetCollectService.collect",
                     "수집 완료",
@@ -135,7 +134,7 @@ public class DatasetCollectService {
                 List<String> matchIds = withRetry(
                         jobId,
                         "matchIds:" + puuid,
-                        () -> riotMatchApiService.getMatchIdsByPuuid(puuid, matchCount, queueId),
+                        () -> riotMatchApiService.getMatchIdsInBackground(puuid, matchCount, queueId),
                         retryCount
                 );
                 candidateMatchIds += matchIds.size();
@@ -187,7 +186,7 @@ public class DatasetCollectService {
                     JsonNode match = withRetry(
                             jobId,
                             "matchDetail:" + matchId,
-                            () -> riotMatchApiService.getMatchDetail(matchId),
+                            () -> riotMatchApiService.getMatchDetailInBackground(matchId),
                             retryCount
                     );
                     if (match == null || match.path("info").path("queueId").asInt(0) != queueId) {

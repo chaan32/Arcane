@@ -12,13 +12,13 @@ export function ChampionBaseStats({ stats }: ChampionBaseStatsProps) {
   const baseStatsList = useChampionBaseStats(stats);
   return (
     <div className="flex flex-col w-full lg:pt-[1.25rem] lg:pb-[1rem]">
-      <div className="text-d-body3 text-text-default lg:mb-[0.75rem]">
+      <div className="text-d-body3 text-ink lg:mb-[0.75rem]">
         기본 능력치
       </div>
 
-      <div className="border-t border-[#ffd1e3] lg:pt-[1rem]">
+      <div className="border-t border-line lg:pt-[1rem]">
         {/* 목록 헤더 */}
-        <div className="grid grid-cols-[minmax(0,1fr)_10.5rem_4rem_4rem] gap-[7.5rem] items-center text-d-body4-r text-text-default lg:pb-[0.75rem] lg:pr-[0.75rem]">
+        <div className="grid grid-cols-[minmax(0,1fr)_10.5rem_4rem_4rem] gap-[7.5rem] items-center text-d-body4-r text-ink lg:pb-[0.75rem] lg:pr-[0.75rem]">
           {/* 위치를 맞추기 위한 빈칸 */}
           <span className="text-right"> </span>
           <span className="text-right">기본 능력치 (레벨 당 상승)</span>
@@ -31,25 +31,25 @@ export function ChampionBaseStats({ stats }: ChampionBaseStatsProps) {
           {baseStatsList.map((stat, index) => (
             <div
               key={stat.id}
-              className={`grid grid-cols-[minmax(0,1fr)_10.5rem_4rem_4rem] gap-[7.5rem] items-center lg:py-[0.5rem] lg:px-[0.75rem] rounded-[0.25rem] ${
-                index % 2 === 0 ? "bg-[#fff0f7]" : "bg-transparent"
+              className={`grid grid-cols-[minmax(0,1fr)_10.5rem_4rem_4rem] gap-[7.5rem] items-center lg:py-[0.5rem] lg:px-[0.75rem] rounded-md ${
+                index % 2 === 0 ? "bg-tint" : "bg-transparent"
               }`}
             >
               {/* 왼쪽 영역 */}
               <div className="flex items-center gap-[0.5rem]">
-                <span className="w-[1.5rem] h-[1.5rem] rounded-full bg-[#ffe0ee]" />
-                <span className="text-d-body3 text-text-default">
+                <span className="w-[1.5rem] h-[1.5rem] rounded-full bg-tint-strong" />
+                <span className="text-d-body3 text-ink">
                   {stat.name}
                 </span>
               </div>
               {/* 오른쪽 영역 */}
-              <span className="text-right text-d-body3 text-text-default">
+              <span className="text-right text-d-body3 text-ink">
                 {stat.growth}
               </span>
-              <span className="text-right text-d-body3 text-text-default">
+              <span className="text-right text-d-body3 text-ink">
                 {stat.finalValue}
               </span>
-              <span className="text-right text-d-body3 text-text-default">
+              <span className="text-right text-d-body3 text-ink">
                 {stat.rank}
               </span>
             </div>

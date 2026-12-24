@@ -1,12 +1,13 @@
 package com.arcane.Arcane.web.Guide.service;
 
+import com.arcane.Arcane.common.Exception.Fail.SearchUnavailableFail;
 import com.arcane.Arcane.common.Logging.ApiLogSupport;
 import com.arcane.Arcane.riot.Data.Champion.Champion;
 import com.arcane.Arcane.riot.Data.Champion.repository.ChampionRepository;
 import com.arcane.Arcane.web.Guide.domain.Guide;
 import com.arcane.Arcane.web.Guide.dto.GuideDto;
 import com.arcane.Arcane.web.Guide.dto.GuideSearchDto;
-import com.arcane.Arcane.web.Guide.repository.GuideRepository;
+import com.arcane.Arcane.web.Guide.repository.GuideDao;
 import com.arcane.Arcane.web.User.domain.OAuthProvider;
 import com.arcane.Arcane.web.User.domain.Role;
 import com.arcane.Arcane.web.User.domain.User;
@@ -17,7 +18,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -38,6 +38,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
@@ -52,7 +53,8 @@ public class GuideSearchService {
     private static final int MAX_SEED_COUNT = 2_000;
     private static final DateTimeFormatter ES_DATE_FORMATTER = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
 
-    private final GuideRepository guideRepository;
+    private final GuideDao guideDao;
+    private final GuideService guideService;
     private final UserRepository userRepository;
     private final ChampionRepository championRepository;
     private final RestTemplate restTemplate;
@@ -70,13 +72,8 @@ public class GuideSearchService {
         int safeLimit = clampLimit(limit);
         long startedAt = System.nanoTime();
 
-        Page<Guide> page = guideRepository.searchByTitleOrContentContaining(
-                normalizedKeyword,
-                PageRequest.of(0, safeLimit)
-        );
-        List<GuideDto.GuideListResponseDto> results = page.getContent().stream()
-                .map(GuideDto.GuideListResponseDto::new)
-                .toList();
+        Page<Guide> page = guideDao.search(normalizedKeyword, safeLimit);
+        List<GuideDto.GuideListResponseDto> results = guideService.listResponses(page.getContent());
 
         long elapsedMs = elapsedMs(startedAt);
         log.info(
@@ -115,15 +112,12 @@ public class GuideSearchService {
 
         Map<Long, Guide> guideById = new HashMap<>();
         if (!guideIds.isEmpty()) {
-            guideRepository.findByIdIn(guideIds)
+            guideDao.byIds(guideIds)
                     .forEach(guide -> guideById.put(guide.getId(), guide));
         }
 
-        List<GuideDto.GuideListResponseDto> results = guideIds.stream()
-                .map(guideById::get)
-                .filter(guide -> guide != null)
-                .map(GuideDto.GuideListResponseDto::new)
-                .toList();
+        List<Guide> ordered = guideIds.stream().map(guideById::get).filter(guide -> guide != null).toList();
+        List<GuideDto.GuideListResponseDto> results = guideService.listResponses(ordered);
 
         long totalHits = root.path("hits").path("total").path("value").asLong(results.size());
         long elapsedMs = elapsedMs(startedAt);
@@ -149,7 +143,7 @@ public class GuideSearchService {
     @Transactional
     public GuideSearchDto.GuideSeedResponse seedBenchmarkGuides(int requestedCount) {
         int safeCount = Math.max(1, Math.min(requestedCount, MAX_SEED_COUNT));
-        long currentSeedCount = guideRepository.countByTitleStartingWith(SEED_TITLE_PREFIX);
+        long currentSeedCount = guideDao.countByTitlePrefix(SEED_TITLE_PREFIX);
         int insertCount = Math.max(0, safeCount - (int) currentSeedCount);
 
         if (insertCount == 0) {
@@ -157,7 +151,7 @@ public class GuideSearchService {
                     safeCount,
                     0,
                     currentSeedCount,
-                    guideRepository.count()
+                    guideDao.count()
             );
         }
 
@@ -170,20 +164,13 @@ public class GuideSearchService {
             throw new IllegalStateException("공략 seed 생성을 위한 champion 데이터가 없습니다.");
         }
 
-        List<Guide> guides = new ArrayList<>(insertCount);
         for (int offset = 0; offset < insertCount; offset++) {
             int sequence = (int) currentSeedCount + offset + 1;
             Champion champion = champions.get(sequence % champions.size());
-            guides.add(Guide.builder()
-                    .title(buildSeedTitle(sequence, champion))
-                    .content(buildSeedContent(sequence, champion))
-                    .champion(champion)
-                    .author(author)
-                    .build());
+            guideDao.create(buildSeedTitle(sequence, champion), buildSeedContent(sequence, champion), champion, author);
         }
 
-        guideRepository.saveAll(guides);
-        long totalSeedCount = guideRepository.countByTitleStartingWith(SEED_TITLE_PREFIX);
+        long totalSeedCount = guideDao.countByTitlePrefix(SEED_TITLE_PREFIX);
 
         log.info(
                 ApiLogSupport.BUSINESS_FLOW,
@@ -197,7 +184,7 @@ public class GuideSearchService {
                 safeCount,
                 insertCount,
                 totalSeedCount,
-                guideRepository.count()
+                guideDao.count()
         );
     }
 
@@ -206,7 +193,7 @@ public class GuideSearchService {
         long startedAt = System.nanoTime();
         recreateGuideIndex();
 
-        List<Guide> guides = guideRepository.findAllByOrderByUpdatedAtDesc();
+        List<Guide> guides = guideDao.list(null);
         if (!guides.isEmpty()) {
             bulkIndex(guides);
         }
@@ -278,11 +265,11 @@ public class GuideSearchService {
             );
             JsonNode body = response.getBody();
             if (body == null) {
-                throw new IllegalStateException("Elasticsearch 검색 응답이 비어 있습니다.");
+                throw new SearchUnavailableFail("Elasticsearch 검색 응답이 비어 있습니다.");
             }
             return body;
         } catch (RestClientException e) {
-            throw new IllegalStateException("Elasticsearch 공략 검색에 실패했습니다. index=" + guideIndexName, e);
+            throw new SearchUnavailableFail("Elasticsearch 공략 검색에 실패했습니다. index=" + guideIndexName, e);
         }
     }
 
@@ -338,12 +325,13 @@ public class GuideSearchService {
 
     private void bulkIndex(List<Guide> guides) {
         StringBuilder bulkBody = new StringBuilder();
-        for (Guide guide : guides) {
+        for (var stored : guideDao.loadAll(guides)) {
+            Guide guide = stored.guide();
             try {
                 bulkBody.append(objectMapper.writeValueAsString(Map.of(
                         "index", Map.of("_index", guideIndexName, "_id", String.valueOf(guide.getId()))
                 ))).append('\n');
-                bulkBody.append(objectMapper.writeValueAsString(toElasticsearchDocument(guide))).append('\n');
+                bulkBody.append(objectMapper.writeValueAsString(toElasticsearchDocument(guide, stored.body()))).append('\n');
             } catch (Exception e) {
                 throw new IllegalStateException("공략 문서를 Elasticsearch bulk payload로 변환하지 못했습니다. guideId=" + guide.getId(), e);
             }
@@ -355,7 +343,7 @@ public class GuideSearchService {
 
         try {
             ResponseEntity<JsonNode> response = restTemplate.exchange(
-                    elasticsearchBaseUrl() + "/_bulk",
+                    elasticsearchBaseUrl() + "/_bulk?refresh=wait_for",
                     HttpMethod.POST,
                     request,
                     JsonNode.class
@@ -369,11 +357,11 @@ public class GuideSearchService {
         }
     }
 
-    private Map<String, Object> toElasticsearchDocument(Guide guide) {
+    private Map<String, Object> toElasticsearchDocument(Guide guide, String content) {
         Map<String, Object> document = new LinkedHashMap<>();
         document.put("id", guide.getId());
         document.put("title", nullToBlank(guide.getTitle()));
-        document.put("content", nullToBlank(guide.getContent()));
+        document.put("content", nullToBlank(content));
         document.put("authorName", displayName(guide.getAuthor()));
         document.put("championId", guide.getChampion().getId());
         document.put("championNameKo", nullToBlank(guide.getChampion().getNameKo()));
