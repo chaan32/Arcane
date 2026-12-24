@@ -4,6 +4,7 @@ import com.arcane.Arcane.common.Logging.ApiLogSupport;
 import com.arcane.Arcane.riot.Match.dto.MatchDto;
 import com.arcane.Arcane.riot.Match.dto.ParticipantDto;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.arcane.Arcane.riot.summoner.domain.Summoner;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -11,6 +12,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 @Slf4j
 @Service
@@ -20,7 +22,7 @@ public class MatchRawMongoService {
     private final MatchRawDocumentRepository matchRawDocumentRepository;
     private final ObjectMapper objectMapper;
 
-    public void saveParticipants(String matchId, MatchDto matchDto) {
+    public void saveParticipants(String matchId, MatchDto matchDto, Map<String, Summoner> summoners) {
         if (matchDto == null || matchDto.getInfo() == null || matchDto.getInfo().getParticipants() == null) {
             log.warn(logMessage("saveParticipants", "스킵", "matchId=" + matchId + " | reason=match_or_participants_null"));
             return;
@@ -39,22 +41,29 @@ public class MatchRawMongoService {
                 continue;
             }
 
-            saveOne(matchId, matchDto, participant, index);
+            saveOne(matchId, matchDto, participant, index, summoners.get(participant.getPuuid()));
         }
         log.info(logMessage("saveParticipants", "완료", "matchId=" + matchId + " | count=" + participants.size()));
     }
 
-    private void saveOne(String matchId, MatchDto matchDto, ParticipantDto participantDto, int index) {
+    private void saveOne(String matchId, MatchDto matchDto, ParticipantDto participantDto, int index, Summoner summoner) {
         try{
             // 식별값 생성
-            String documentId = MatchParticipantRawDocument.makeId(matchId, participantDto);
+            Long summonerId = summoner == null ? null : summoner.getId();
+            String primaryPuuid = summoner == null ? participantDto.getPuuid() : summoner.getPuuid();
+            String documentId = MatchParticipantRawDocument.makeId(matchId, summonerId, primaryPuuid);
+            String legacyId = MatchParticipantRawDocument.makeId(matchId, null, primaryPuuid);
 
             Map<String, Object> participantPayload = objectMapper.convertValue(participantDto, new TypeReference<>() {});
 
             MatchParticipantRawDocument document = matchRawDocumentRepository.findById(documentId)
-                    .map(existing -> existing.updateFrom(matchDto, participantDto, index, participantPayload))
+                    .or(() -> documentId.equals(legacyId) ? Optional.empty() : matchRawDocumentRepository.findById(legacyId))
+                    .map(existing -> existing.linkSummoner(summonerId).updateFrom(matchDto, participantDto, index, participantPayload))
                     .orElseGet(() -> MatchParticipantRawDocument.create(
+                            documentId,
                             matchId,
+                            summonerId,
+                            primaryPuuid,
                             matchDto,
                             participantDto,
                             index,

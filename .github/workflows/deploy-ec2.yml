@@ -8,20 +8,32 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 env:
   REGISTRY: ghcr.io
 
+concurrency:
+  group: arcane-ec2-production
+  cancel-in-progress: false
+
 jobs:
+  ci:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
   build-and-push:
     name: Build and Push Docker Images
+    needs: ci
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     outputs:
       image_namespace: ${{ steps.names.outputs.image_namespace }}
       api_image: ${{ steps.names.outputs.api_image }}
       worker_image: ${{ steps.names.outputs.worker_image }}
       ai_image: ${{ steps.names.outputs.ai_image }}
+      gateway_image: ${{ steps.names.outputs.gateway_image }}
       image_tag: ${{ steps.names.outputs.image_tag }}
     steps:
       - name: Checkout
@@ -38,6 +50,7 @@ jobs:
             echo "api_image=${REGISTRY}/${IMAGE_NAMESPACE}/arcane-api:${IMAGE_TAG}"
             echo "worker_image=${REGISTRY}/${IMAGE_NAMESPACE}/arcane-worker:${IMAGE_TAG}"
             echo "ai_image=${REGISTRY}/${IMAGE_NAMESPACE}/arcane-ai:${IMAGE_TAG}"
+            echo "gateway_image=${REGISTRY}/${IMAGE_NAMESPACE}/arcane-match-gateway:${IMAGE_TAG}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
@@ -83,10 +96,19 @@ jobs:
           cache-from: type=gha,scope=arcane-ai
           cache-to: type=gha,mode=max,scope=arcane-ai
 
+      - name: Build and push Match Gateway
+        uses: docker/build-push-action@v6
+        with:
+          context: gateway
+          push: true
+          tags: ${{ steps.names.outputs.gateway_image }}
+          cache-from: type=gha,scope=arcane-match-gateway
+          cache-to: type=gha,mode=max,scope=arcane-match-gateway
+
   deploy:
     name: Deploy to EC2
     runs-on: ubuntu-latest
-    needs: build-and-push
+    needs: [ci, build-and-push]
     environment: production
     steps:
       - name: Configure SSH key
@@ -106,16 +128,19 @@ jobs:
           ARCANE_API_IMAGE: ${{ needs.build-and-push.outputs.api_image }}
           ARCANE_WORKER_IMAGE: ${{ needs.build-and-push.outputs.worker_image }}
           ARCANE_AI_IMAGE: ${{ needs.build-and-push.outputs.ai_image }}
+          ARCANE_GATEWAY_IMAGE: ${{ needs.build-and-push.outputs.gateway_image }}
         run: |
           ssh -i ~/.ssh/arcane-ec2.pem "${EC2_USER}@${EC2_HOST}" \
             "cd '${EC2_PROJECT_DIR}' && \
-             git pull && \
+             git fetch --no-tags origin main && \
+             test \"\$(git rev-parse FETCH_HEAD)\" = '${GITHUB_SHA}' && \
+             git merge --ff-only '${GITHUB_SHA}' && \
+             test \"\$(git rev-parse HEAD)\" = '${GITHUB_SHA}' && \
              echo '${GHCR_TOKEN}' | docker login ghcr.io -u '${GHCR_USERNAME}' --password-stdin && \
-             ARCANE_API_IMAGE='${ARCANE_API_IMAGE}' \
-             ARCANE_WORKER_IMAGE='${ARCANE_WORKER_IMAGE}' \
-             ARCANE_AI_IMAGE='${ARCANE_AI_IMAGE}' \
-             docker compose --env-file .env.ec2 -f docker-compose.ec2.yml pull api-server worker-server ai-server && \
-             ARCANE_API_IMAGE='${ARCANE_API_IMAGE}' \
-             ARCANE_WORKER_IMAGE='${ARCANE_WORKER_IMAGE}' \
-             ARCANE_AI_IMAGE='${ARCANE_AI_IMAGE}' \
-             docker compose --env-file .env.ec2 -f docker-compose.ec2.yml up -d --no-build"
+             export ARCANE_API_IMAGE='${ARCANE_API_IMAGE}' \
+                    ARCANE_WORKER_IMAGE='${ARCANE_WORKER_IMAGE}' \
+                    ARCANE_AI_IMAGE='${ARCANE_AI_IMAGE}' \
+                    ARCANE_GATEWAY_IMAGE='${ARCANE_GATEWAY_IMAGE}' && \
+             docker compose --env-file .env.ec2 -f docker-compose.ec2.yml config --quiet && \
+             docker compose --env-file .env.ec2 -f docker-compose.ec2.yml pull api-server worker-server ai-server match-gateway && \
+             docker compose --env-file .env.ec2 -f docker-compose.ec2.yml up -d --no-build --wait --wait-timeout 240"

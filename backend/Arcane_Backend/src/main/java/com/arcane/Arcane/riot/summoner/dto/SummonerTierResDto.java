@@ -4,6 +4,7 @@ import com.arcane.Arcane.riot.summoner.domain.Summoner;
 import lombok.Builder;
 import lombok.Data;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 
 
@@ -18,6 +19,7 @@ public class SummonerTierResDto {
     private RankDto soloRank;
     private RankDto flexRank;
     private LocalDateTime updateAt;
+    private Instant matchRefreshedAt;
 
     public static SummonerTierResDto of(Summoner summoner){
         return SummonerTierResDto.builder()
@@ -36,6 +38,7 @@ public class SummonerTierResDto {
                         summoner.getFlexRankWin(),
                         summoner.getFlexRankDefeat()))
                 .updateAt(summoner.getUpdatedAt())
+                .matchRefreshedAt(summoner.getMatchRefreshedAt())
                 .build();
     }
 }

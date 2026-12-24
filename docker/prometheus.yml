@@ -7,7 +7,7 @@ scrape_configs:
     metrics_path: /actuator/prometheus
     static_configs:
       - targets:
-          - api-server:8080
+          - api-server:8081
         labels:
           application: Arcane
           service: api
@@ -20,6 +20,14 @@ scrape_configs:
         labels:
           application: Arcane
           service: worker
+
+  - job_name: arcane-match-gateway
+    static_configs:
+      - targets:
+          - match-gateway:8090
+        labels:
+          application: Arcane
+          service: match-gateway
 
   - job_name: prometheus
     static_configs:

@@ -13,4 +13,6 @@ public interface ChampionRuneStatRepository
             Long championId,
             String teamPosition
     );
+
+    List<ChampionRuneStat> findBySnapshotIdAndChampionIdOrderByIdAsc(String snapshotId, Long championId);
 }

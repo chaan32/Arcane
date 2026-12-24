@@ -1,5 +1,8 @@
 package com.arcane.Arcane.web.Guide.dto;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
+
 // patchNote 그대로 베낌
 
 import lombok.Getter;
@@ -10,11 +13,16 @@ import com.arcane.Arcane.web.Guide.domain.Guide;
 import com.arcane.Arcane.web.User.domain.User;
 
 public class GuideDto {
+    public record GuideContentMigrationResponse(int migrated, long remaining) {}
+
     @Getter
     @NoArgsConstructor
     public static class GuideRequest {
+        @NotBlank(message = "제목을 입력해 주세요.")
         private String title;
+        @NotBlank(message = "본문을 입력해 주세요.")
         private String content;
+        @Positive
         private Long championId;
     }
 
@@ -36,11 +44,11 @@ public class GuideDto {
         private LocalDateTime createdAt;
         private LocalDateTime updatedAt;
 
-        public GuideResponseDto(Guide guide) {
+        public GuideResponseDto(Guide guide, String content) {
             this.id = guide.getId();
             this.title = guide.getTitle();
-            this.content = guide.getContent();
-            this.summary = buildSummary(guide.getContent());
+            this.content = content;
+            this.summary = buildSummary(content);
             this.authorName = displayName(guide.getAuthor());
             this.authorId = guide.getAuthor().getId();
             this.championId = guide.getChampion().getId();
@@ -72,6 +80,10 @@ public class GuideDto {
         }
     }
 
+    public record GuidePageResponse(
+            java.util.List<GuideListResponseDto> items, int page, int size, long total, boolean hasMore) {
+    }
+
     @Getter
     public static class GuideListResponseDto {
         private Long id;
@@ -88,11 +100,12 @@ public class GuideDto {
         private LocalDateTime createdAt;
         private LocalDateTime updatedAt;
 
-        public GuideListResponseDto(Guide guide) {
+        public GuideListResponseDto(Guide guide, String summary) {
             this.id = guide.getId();
             this.title = guide.getTitle();
-            this.content = guide.getContent();
-            this.summary = buildSummary(guide.getContent());
+            // 목록 카드는 summary만 쓴다. 본문 전체는 상세(/guides/{id})에서만 보내 응답 크기를 줄인다.
+            this.content = null;
+            this.summary = summary;
             this.authorName = displayName(guide.getAuthor());
             this.authorId = guide.getAuthor().getId();
             this.championId = guide.getChampion().getId();
@@ -115,12 +128,17 @@ public class GuideDto {
         return user.getLoginId();
     }
 
-    private static String buildSummary(String content) {
+    private static final int SUMMARY_SOURCE_LIMIT = 2000;
+
+    public static String buildSummary(String content) {
         if (content == null || content.isBlank()) {
             return "";
         }
 
-        String plainText = content
+        // 요약은 앞 90자만 쓰므로 긴 본문 전체에 정규식을 돌리지 않고 앞부분만 쓴다.
+        // 앞 2,000자 안에 이미지나 링크 주소가 아주 많으면 요약이 짧아질 수 있다.
+        String head = content.length() > SUMMARY_SOURCE_LIMIT ? content.substring(0, SUMMARY_SOURCE_LIMIT) : content;
+        String plainText = head
                 .replaceAll("!\\[[^]]*]\\([^)]*\\)", "")
                 .replaceAll("\\[[^]]*]\\([^)]*\\)", "")
                 .replaceAll("[#*_`>\\-]", " ")

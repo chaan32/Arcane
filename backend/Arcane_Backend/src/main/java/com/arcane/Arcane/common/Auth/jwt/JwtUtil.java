@@ -1,6 +1,7 @@
 package com.arcane.Arcane.common.Auth.jwt;
 
 import com.arcane.Arcane.web.User.domain.Role;
+import com.arcane.Arcane.web.User.domain.User;
 import io.jsonwebtoken.*;
 import io.jsonwebtoken.security.Keys;
 import jakarta.annotation.PostConstruct;
@@ -52,11 +53,25 @@ public class JwtUtil {
 
 
     // JWT 생성 v2
-    public String createToken(String loginId, Role role){
+    public String createToken(User user) {
+        return createToken(user.getLoginId(), user.getRole(), user.getId().toString(), user.getAuthVersion());
+    }
+
+    public String createToken(String loginId, Role role) {
+        return createToken(loginId, role, null, null);
+    }
+
+    private String createToken(String loginId, Role role, String subject, String authVersion) {
         Claims claims = Jwts.claims();
         claims.put("role", role); // role 권한 정보를 추가하기
         claims.put("loginId", loginId);
         claims.put("dont", "again");
+        if (subject != null) {
+            claims.setSubject(subject);
+        }
+        if (authVersion != null) {
+            claims.put("authVersion", authVersion);
+        }
 
         Date now = new Date();
         return Jwts.builder()

@@ -12,6 +12,7 @@ export type Summoner = {
   tagLine: string;
   puuid: string;
   updateAt?: string | null;
+  matchRefreshedAt?: string | null;
   soloRank: SummonerRank;
   flexRank: SummonerRank;
 };
@@ -84,8 +85,8 @@ type MatchPlayerBase = {
   tripleKills: number;
   quadraKills: number;
   pentaKills: number;
-  teamLuckScore: number;
-  ourScore: number;
+  teamLuckScore: number | null;
+  ourScore: number | null;
   primaryStyle: number;
   subStyle: number;
   spell1Casts: number;

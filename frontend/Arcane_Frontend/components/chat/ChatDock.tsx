@@ -2,19 +2,21 @@
 
 import { Ban, MessageCircle, Send, Trash2, X } from "lucide-react";
 import type { Client, StompSubscription } from "@stomp/stompjs";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   blockChatRoom,
   COMMUNITY_CHAT_CHANGE_EVENT,
   deleteChatRoomFromList,
   fetchMyChatRooms,
+  fetchChatRoom,
 } from "@/services/communityApi";
 import {
   createChatStompClient,
   parseChatSocketPayload,
 } from "@/services/chatStompClient";
-import { getAuthToken } from "@/lib/mockAuth";
-import type { AuthUser, ChatMessage, ChatRoom } from "@/types/community";
+import { countUnreadReceivedMessages, mergeChatHistory, mergeRoomUpdate, applyReadReceipt } from "@/lib/chatRoomState";
+import { getAuthToken } from "@/lib/auth";
+import type { AuthUser, ChatMessage, ChatRoom, ChatReadReceipt } from "@/types/community";
 
 interface ChatDockProps {
   user: AuthUser;
@@ -55,32 +57,12 @@ const writeChatReadState = (userId: string, readState: ChatReadState) => {
 
 const hasMessages = (room: ChatRoom) => room.messages.length > 0;
 
-const countUnreadReceivedMessages = (
-  room: ChatRoom,
-  userId: string,
-  readState: ChatReadState
-) => {
-  const lastReadAt = readState[room.id] ? new Date(readState[room.id]).getTime() : 0;
-
-  return room.messages.filter((chatMessage) => {
-    if (chatMessage.sender.id === userId) return false;
-
-    if (chatMessage.read === true) return false;
-
-    const messageCreatedAt = new Date(chatMessage.createdAt).getTime();
-    if (lastReadAt > 0 && messageCreatedAt <= lastReadAt) return false;
-
-    return chatMessage.read === false || lastReadAt === 0;
-  }).length;
-};
-
-const getLastReceivedMessage = (room: ChatRoom, userId: string) =>
-  [...room.messages].reverse().find((chatMessage) => chatMessage.sender.id !== userId);
-
 const isSameChatRoom = (currentRoom: ChatRoom, nextRoom: ChatRoom) =>
   currentRoom.id === nextRoom.id &&
   currentRoom.updatedAt === nextRoom.updatedAt &&
   currentRoom.blocked === nextRoom.blocked &&
+  currentRoom.historyLoaded === nextRoom.historyLoaded &&
+  currentRoom.unreadCount === nextRoom.unreadCount &&
   currentRoom.messages.length === nextRoom.messages.length &&
   currentRoom.messages.every((currentMessage, index) => {
     const nextMessage = nextRoom.messages[index];
@@ -103,6 +85,9 @@ export default function ChatDock({ user }: ChatDockProps) {
   const [isMutatingRoom, setIsMutatingRoom] = useState(false);
   const [dockError, setDockError] = useState("");
   const [readState, setReadState] = useState<ChatReadState>({});
+  const [loadingOlderRoom, setLoadingOlderRoom] = useState<string | null>(null);
+  const historyScrollRef = useRef<HTMLDivElement | null>(null);
+  const historyAnchorRef = useRef<{roomId: string; height: number; top: number} | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const stompClientRef = useRef<Client | null>(null);
   const roomSubscriptionsRef = useRef<Record<string, StompSubscription>>({});
@@ -137,14 +122,14 @@ export default function ChatDock({ user }: ChatDockProps) {
 
   const publishRoomRead = useCallback((roomId: string, readTargetMessageId?: string) => {
     const client = stompClientRef.current;
-    if (!client?.connected) return;
+    if (!client?.connected || !readTargetMessageId || !/^\d+$/.test(readTargetMessageId)) return;
     if (readTargetMessageId && readPublishStateRef.current[roomId] === readTargetMessageId) {
       return;
     }
 
     client.publish({
       destination: `/pub/chat/rooms/${roomId}/read`,
-      body: "{}",
+      body: JSON.stringify({ throughMessageId: readTargetMessageId }),
     });
 
     if (readTargetMessageId) {
@@ -161,7 +146,7 @@ export default function ChatDock({ user }: ChatDockProps) {
         }
 
         return [
-          nextRoom,
+          mergeRoomUpdate(currentRoom, nextRoom, user.id),
           ...currentRooms.filter((currentRoom) => currentRoom.id !== nextRoom.id),
         ];
       });
@@ -171,7 +156,7 @@ export default function ChatDock({ user }: ChatDockProps) {
         markRoomAsReadUntil(nextRoom.id, lastMessage.createdAt);
       }
     },
-    [activeRoomId, isOpen, markRoomAsReadUntil]
+    [activeRoomId, isOpen, markRoomAsReadUntil, user.id]
   );
 
   const appendSocketMessage = useCallback(
@@ -196,6 +181,9 @@ export default function ChatDock({ user }: ChatDockProps) {
         const nextRoom: ChatRoom = {
           ...targetRoom,
           updatedAt: nextMessage.createdAt,
+          unreadCount: targetRoom.unreadCount != null
+            ? (targetRoom.unreadCount ?? 0) + (nextMessage.sender.id !== user.id && !nextMessage.read ? 1 : 0)
+            : targetRoom.unreadCount,
           messages: [...messagesWithoutPending, nextMessage],
         };
 
@@ -214,6 +202,10 @@ export default function ChatDock({ user }: ChatDockProps) {
     },
     [activeRoomId, isOpen, markRoomAsReadUntil, publishRoomRead, user.id]
   );
+
+  const receiveRead = useCallback((receipt: ChatReadReceipt) => {
+    setRooms((current) => current.map((room) => applyReadReceipt(room, receipt, user.id)));
+  }, [user.id]);
 
   const refreshRooms = useCallback(() => {
     const loadRooms = async () => {
@@ -257,6 +249,22 @@ export default function ChatDock({ user }: ChatDockProps) {
     () => visibleRooms.find((room) => room.id === activeRoomId) ?? null,
     [activeRoomId, visibleRooms]
   );
+
+  useEffect(() => {
+    if (!isOpen || !activeRoomId || activeRoom?.historyLoaded !== false) return;
+    let cancelled = false;
+    setDockError("");
+    void fetchChatRoom(activeRoomId).then((detail) => {
+      if (cancelled) return;
+      setRooms((current) => current.map((room) => {
+        if (room.id !== detail.id || room.historyLoaded !== false) return room;
+        return mergeChatHistory(room, detail);
+      }));
+    }).catch(() => {
+      if (!cancelled) setDockError("대화를 불러오지 못했습니다. 채팅창을 다시 열어주세요.");
+    });
+    return () => { cancelled = true; };
+  }, [isOpen, activeRoomId, activeRoom?.historyLoaded]);
 
   const visibleRoomIds = useMemo(
     () => visibleRooms.map((room) => room.id).sort().join(","),
@@ -303,6 +311,8 @@ export default function ChatDock({ user }: ChatDockProps) {
       const parsedPayload = parseChatSocketPayload(frame.body);
       if (parsedPayload?.kind === "room") {
         applySocketRoom(parsedPayload.room);
+      } else if (parsedPayload?.kind === "read") {
+        receiveRead(parsedPayload.receipt);
       }
     });
 
@@ -329,6 +339,10 @@ export default function ChatDock({ user }: ChatDockProps) {
             return;
           }
 
+          if (parsedPayload.kind === "read") {
+            receiveRead(parsedPayload.receipt);
+            return;
+          }
           appendSocketMessage(parsedPayload.message);
         }
       );
@@ -340,6 +354,7 @@ export default function ChatDock({ user }: ChatDockProps) {
   }, [
     appendSocketMessage,
     applySocketRoom,
+    receiveRead,
     isSocketConnected,
     visibleRoomIds,
     visibleRooms,
@@ -366,17 +381,15 @@ export default function ChatDock({ user }: ChatDockProps) {
   );
 
   useEffect(() => {
-    if (!isOpen || !activeRoomId || !activeRoom) return;
+    if (!isOpen || !activeRoomId || !activeRoom || activeRoom.historyLoaded === false) return;
 
     const lastMessage = activeRoom.messages[activeRoom.messages.length - 1];
     if (lastMessage) {
       markRoomAsReadUntil(activeRoomId, lastMessage.createdAt);
     }
 
-    const lastReceivedMessage = getLastReceivedMessage(activeRoom, user.id);
-    if (lastReceivedMessage) {
-      publishRoomRead(activeRoomId, lastReceivedMessage.id);
-    }
+    // Mark through the newest displayed message, even when it was sent by me.
+    if (lastMessage) publishRoomRead(activeRoomId, lastMessage.id);
   }, [
     activeRoom,
     activeRoomId,
@@ -387,17 +400,38 @@ export default function ChatDock({ user }: ChatDockProps) {
     user.id,
   ]);
 
+  const lastVisibleMessageId = activeRoom?.messages.at(-1)?.id;
   useEffect(() => {
-    if (!isOpen || !activeRoom) return;
+    if (!isOpen) return;
+    window.requestAnimationFrame(() => messagesEndRef.current?.scrollIntoView({ block: "end" }));
+  }, [activeRoomId, lastVisibleMessageId, isOpen]);
 
-    window.requestAnimationFrame(() => {
-      messagesEndRef.current?.scrollIntoView({ block: "end" });
-    });
-  }, [activeRoom, activeRoom?.messages.length, isOpen]);
+  useLayoutEffect(() => {
+    const anchor = historyAnchorRef.current;
+    const container = historyScrollRef.current;
+    if (anchor && container && anchor.roomId === activeRoomId) {
+      container.scrollTop = anchor.top + container.scrollHeight - anchor.height;
+    }
+    historyAnchorRef.current = null;
+  }, [activeRoomId, activeRoom?.messages.length]);
+
+  const loadOlderMessages = async () => {
+    if (!activeRoom?.nextBeforeId || loadingOlderRoom) return;
+    const roomId = activeRoom.id;
+    setLoadingOlderRoom(roomId);
+    try {
+      const page = await fetchChatRoom(roomId, activeRoom.nextBeforeId);
+      const container = historyScrollRef.current;
+      if (container) historyAnchorRef.current = { roomId, height: container.scrollHeight, top: container.scrollTop };
+      setRooms((current) => current.map((room) => room.id === roomId ? mergeChatHistory(room, page, true) : room));
+    } catch {
+      setDockError("이전 대화를 불러오지 못했습니다. 다시 시도해주세요.");
+    } finally { setLoadingOlderRoom(null); }
+  };
 
   const sendMessage = () => {
     const trimmedMessage = message.trim();
-    if (!activeRoom || !trimmedMessage || isSending) return;
+    if (!activeRoom || activeRoom.historyLoaded === false || !trimmedMessage || isSending) return;
     if (activeRoom.blocked) {
       setDockError("차단된 대화입니다. 더 이상 메시지를 보낼 수 없습니다.");
       return;
@@ -476,7 +510,7 @@ export default function ChatDock({ user }: ChatDockProps) {
       setRooms((currentRooms) =>
         currentRooms.map((room) =>
           room.id === blockedRoom.id
-            ? blockedRoom
+            ? { ...room, blocked: blockedRoom.blocked, blockedBy: blockedRoom.blockedBy }
             : room.participants.some((participant) => participant.id === blockedRoom.participants[0]?.id) &&
                 room.participants.some((participant) => participant.id === blockedRoom.participants[1]?.id)
               ? { ...room, blocked: true, blockedBy: blockedRoom.blockedBy }
@@ -516,26 +550,26 @@ export default function ChatDock({ user }: ChatDockProps) {
       <button
         type="button"
         onClick={() => setIsOpen((current) => !current)}
-        className="relative flex h-11 items-center gap-2 rounded-full border border-[#ffd1e3] bg-[#fff0f7] px-4 text-sm font-black text-[#e75491] transition-colors hover:bg-[#ffe0ee]"
+        className="relative flex h-10 items-center gap-2 rounded-md px-3 text-sm font-semibold text-white/80 transition-colors hover:bg-white/10 hover:text-white"
       >
         <MessageCircle className="h-4 w-4" />
         채팅
         {unreadMessageCount > 0 && (
-          <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#f45f9c] px-1 text-[10px] text-white">
+          <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-loss px-1 text-[10px] text-white">
             {unreadMessageCount}
           </span>
         )}
       </button>
 
       {isOpen && (
-        <div className="fixed right-6 top-[4.75rem] z-50 grid h-[calc(100vh-6rem)] max-h-[34rem] min-h-0 w-[42rem] max-w-[calc(100vw-3rem)] grid-cols-[15rem_minmax(0,1fr)] overflow-hidden rounded-[1.75rem] border border-[#ffd1e3] bg-white shadow-[0_30px_72px_rgba(205,79,134,0.2)]">
-          <aside className="flex min-h-0 flex-col border-r border-[#ffe1ed] bg-[#fff7fb]">
-            <div className="flex shrink-0 items-center justify-between border-b border-[#ffe1ed] px-4 py-3">
-              <div className="font-black text-[#69324b]">대화 목록</div>
+        <div className="fixed right-6 top-[4.75rem] z-50 grid h-[calc(100vh-6rem)] max-h-[34rem] min-h-0 w-[42rem] max-w-[calc(100vw-3rem)] grid-cols-[15rem_minmax(0,1fr)] overflow-hidden rounded-xl border border-line bg-white text-ink shadow-pop">
+          <aside className="flex min-h-0 flex-col border-r border-line bg-subtle">
+            <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
+              <div className="font-bold text-ink">대화 목록</div>
               <button
                 type="button"
                 onClick={() => setIsOpen(false)}
-                className="rounded-full p-1 text-[#a76886] hover:bg-[#fff0f7]"
+                className="rounded-md p-1 text-muted hover:bg-tint"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -551,10 +585,10 @@ export default function ChatDock({ user }: ChatDockProps) {
                   return (
                     <div
                       key={room.id}
-                      className={`rounded-2xl px-3 py-3 text-left transition-colors ${
+                      className={`rounded-lg px-3 py-3 text-left transition-colors ${
                         activeRoomId === room.id
-                          ? "bg-[#ffe0ee] text-[#69324b]"
-                          : "text-[#a76886] hover:bg-[#fff0f7]"
+                          ? "bg-tint-strong text-ink"
+                          : "text-muted hover:bg-tint"
                       }`}
                     >
                       <div className="flex items-start gap-2">
@@ -567,20 +601,20 @@ export default function ChatDock({ user }: ChatDockProps) {
                           className="min-w-0 flex-1 text-left"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <div className="truncate text-sm font-black">
+                            <div className="truncate text-sm font-semibold">
                               {opponent?.name ?? "내 메모"}
                             </div>
                             {unreadCount > 0 && (
-                              <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#f45f9c] px-1.5 text-[10px] font-black text-white">
+                              <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md bg-primary px-1.5 text-[10px] font-semibold text-white">
                                 {unreadCount}
                               </span>
                             )}
                           </div>
-                          <div className="mt-1 line-clamp-2 text-xs font-bold">
+                          <div className="mt-1 line-clamp-2 text-xs font-medium">
                             {room.guideTitle}
                           </div>
                           {room.blocked && (
-                            <div className="mt-1 text-[10px] font-black text-[#e75491]">
+                            <div className="mt-1 text-[10px] font-semibold text-primary">
                               차단된 대화
                             </div>
                           )}
@@ -589,7 +623,7 @@ export default function ChatDock({ user }: ChatDockProps) {
                           type="button"
                           onClick={() => deleteRoomFromList(room.id)}
                           disabled={isMutatingRoom}
-                          className="mt-0.5 rounded-full p-1.5 text-[#bd7b98] transition-colors hover:bg-white hover:text-[#e75491] disabled:opacity-50"
+                          className="mt-0.5 rounded-md p-1.5 text-faint transition-colors hover:bg-white hover:text-primary disabled:opacity-50"
                           aria-label="대화 목록에서 삭제"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -599,7 +633,7 @@ export default function ChatDock({ user }: ChatDockProps) {
                   );
                 })
               ) : (
-                <div className="px-3 py-8 text-center text-sm font-bold text-[#a76886]">
+                <div className="px-3 py-8 text-center text-sm font-medium text-muted">
                   아직 대화가 없습니다.
                 </div>
               )}
@@ -609,16 +643,16 @@ export default function ChatDock({ user }: ChatDockProps) {
           <section className="flex min-h-0 min-w-0 flex-col">
             {activeRoom ? (
               <>
-                <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#ffe1ed] px-5 py-3">
+                <div className="flex shrink-0 items-start justify-between gap-3 border-b border-line px-5 py-3">
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-black text-[#69324b]">
+                    <div className="truncate text-sm font-semibold text-ink">
                       {activeRoom.guideTitle}
                     </div>
-                    <div className="mt-0.5 text-xs font-bold text-[#a76886]">
+                    <div className="mt-0.5 text-xs font-medium text-muted">
                       {activeRoom.participants.map((participant) => participant.name).join(" · ")}
                     </div>
                     {activeRoom.blocked && (
-                      <div className="mt-1 text-xs font-black text-[#e75491]">
+                      <div className="mt-1 text-xs font-semibold text-primary">
                         차단된 대화입니다.
                       </div>
                     )}
@@ -628,7 +662,7 @@ export default function ChatDock({ user }: ChatDockProps) {
                       type="button"
                       onClick={blockActiveRoom}
                       disabled={activeRoom.blocked || isMutatingRoom}
-                      className="rounded-full border border-[#ffd1e3] bg-[#fff0f7] p-2 text-[#e75491] transition-colors hover:bg-[#ffe0ee] disabled:cursor-not-allowed disabled:opacity-45"
+                      className="rounded-md border border-line bg-tint p-2 text-primary transition-colors hover:bg-tint-strong disabled:cursor-not-allowed disabled:opacity-45"
                       aria-label="채팅방 차단"
                     >
                       <Ban className="h-4 w-4" />
@@ -637,7 +671,7 @@ export default function ChatDock({ user }: ChatDockProps) {
                       type="button"
                       onClick={() => deleteRoomFromList(activeRoom.id)}
                       disabled={isMutatingRoom}
-                      className="rounded-full border border-[#ffd1e3] bg-white p-2 text-[#a76886] transition-colors hover:bg-[#fff0f7] disabled:opacity-45"
+                      className="rounded-md border border-line bg-white p-2 text-muted transition-colors hover:bg-tint disabled:opacity-45"
                       aria-label="대화 목록에서 삭제"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -645,12 +679,20 @@ export default function ChatDock({ user }: ChatDockProps) {
                   </div>
                 </div>
                 {dockError && (
-                  <div className="shrink-0 border-b border-[#ffe1ed] bg-[#fff0f7] px-5 py-2 text-xs font-black text-[#e75491]">
+                  <div className="shrink-0 border-b border-line bg-loss-soft px-5 py-2 text-xs font-semibold text-loss">
                     {dockError}
                   </div>
                 )}
-                <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-[#fffafd] px-5 py-4">
-                  {activeRoom.messages.length > 0 ? (
+                <div ref={historyScrollRef} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-subtle px-5 py-4">
+                  {activeRoom.hasMore && activeRoom.historyLoaded !== false && (
+                    <button type="button" onClick={loadOlderMessages} disabled={loadingOlderRoom !== null}
+                      className="shrink-0 rounded-md border border-line p-2 text-sm text-primary disabled:opacity-50">
+                      {loadingOlderRoom === activeRoom.id ? "불러오는 중…" : "이전 대화 더 보기"}
+                    </button>
+                  )}
+                  {activeRoom.historyLoaded === false ? (
+                    <div className="text-sm text-muted">대화를 불러오는 중입니다.</div>
+                  ) : activeRoom.messages.length > 0 ? (
                     activeRoom.messages.map((chatMessage) => {
                       const isMine = chatMessage.sender.id === user.id;
 
@@ -662,21 +704,21 @@ export default function ChatDock({ user }: ChatDockProps) {
                           }`}
                         >
                           {isMine && chatMessage.read === false && (
-                            <span className="mb-2 text-[10px] font-black leading-none text-[#e75491]">
+                            <span className="mb-2 text-[10px] font-semibold leading-none text-primary">
                               1
                             </span>
                           )}
                           <div
-                            className={`max-w-[75%] rounded-[1.25rem] px-4 py-2 text-sm font-bold ${
+                            className={`max-w-[75%] rounded-lg px-4 py-2 text-sm font-medium ${
                               isMine
-                                ? "bg-[#f45f9c] text-white"
-                                : "bg-[#fff0f7] text-[#69324b]"
+                                ? "bg-primary text-white"
+                                : "bg-tint text-ink"
                             }`}
                           >
                             <div>{chatMessage.content}</div>
                             <div
                               className={`mt-1 text-[10px] ${
-                                isMine ? "text-white/75" : "text-[#a76886]"
+                                isMine ? "text-white/75" : "text-muted"
                               }`}
                             >
                               {formatChatTime(chatMessage.createdAt)}
@@ -686,13 +728,13 @@ export default function ChatDock({ user }: ChatDockProps) {
                       );
                     })
                   ) : (
-                    <div className="flex flex-1 items-center justify-center text-sm font-bold text-[#a76886]">
+                    <div className="flex flex-1 items-center justify-center text-sm font-medium text-muted">
                       첫 메시지를 보내보세요.
                     </div>
                   )}
                   <div ref={messagesEndRef} />
                 </div>
-                <div className="flex shrink-0 gap-2 border-t border-[#ffe1ed] bg-white px-4 py-3">
+                <div className="flex shrink-0 gap-2 border-t border-line bg-white px-4 py-3">
                   <input
                     value={message}
                     onChange={(event) => setMessage(event.target.value)}
@@ -712,7 +754,7 @@ export default function ChatDock({ user }: ChatDockProps) {
                         sendMessage();
                       }
                     }}
-                    disabled={activeRoom.blocked || !isSocketConnected}
+                    disabled={activeRoom.historyLoaded === false || activeRoom.blocked || !isSocketConnected}
                     placeholder={
                       activeRoom.blocked
                         ? "차단된 대화입니다"
@@ -720,20 +762,20 @@ export default function ChatDock({ user }: ChatDockProps) {
                           ? "메시지 입력"
                           : "채팅 서버 연결 중"
                     }
-                    className="min-w-0 flex-1 rounded-full border border-[#ffd1e3] bg-[#fffafd] px-4 text-sm font-bold text-[#69324b] outline-none placeholder:text-[#bd7b98] disabled:bg-[#fff0f7] disabled:text-[#bd7b98]"
+                    className="min-w-0 flex-1 rounded-md border border-line bg-subtle px-4 text-sm font-medium text-ink outline-none placeholder:text-faint disabled:bg-tint disabled:text-faint"
                   />
                   <button
                     type="button"
                     onClick={sendMessage}
-                    disabled={isSending || activeRoom.blocked || !isSocketConnected}
-                    className="flex h-10 w-10 items-center justify-center rounded-full bg-[#f45f9c] text-white shadow-[0_10px_20px_rgba(205,79,134,0.22)] disabled:bg-[#f4b6cf]"
+                    disabled={activeRoom.historyLoaded === false || isSending || activeRoom.blocked || !isSocketConnected}
+                    className="flex h-10 w-10 items-center justify-center rounded-full bg-primary text-white disabled:bg-primary-line"
                   >
                     <Send className="h-4 w-4" />
                   </button>
                 </div>
               </>
             ) : (
-              <div className="flex flex-1 items-center justify-center text-sm font-bold text-[#a76886]">
+              <div className="flex flex-1 items-center justify-center text-sm font-medium text-muted">
                 대화를 선택해 주세요.
               </div>
             )}

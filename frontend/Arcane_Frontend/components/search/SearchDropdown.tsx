@@ -55,11 +55,11 @@ export default function SearchDropdown({
 
   return (
     <div
-      className="absolute left-0 top-[calc(100%+0.6rem)] z-50 w-full min-w-[20rem] overflow-hidden rounded-[1.5rem] border border-[#ffd1e3] bg-white/98 text-[#69324b] shadow-[0_24px_64px_rgba(205,79,134,0.22)] backdrop-blur"
+      className="absolute left-0 top-[calc(100%+0.6rem)] z-50 w-full min-w-[20rem] overflow-hidden rounded-xl border border-line bg-white text-ink shadow-pop"
       onMouseDown={(e) => e.preventDefault()}
     >
       {!hasQuery && (
-        <div className="flex items-center gap-2 border-b border-[#ffe1ed] bg-[#fff7fb] p-2">
+        <div className="flex items-center gap-2 border-b border-line bg-subtle p-2">
           {[
             { key: "recent", label: "최근검색" },
             { key: "favorite", label: "즐겨찾기" },
@@ -68,10 +68,10 @@ export default function SearchDropdown({
               key={tab.key}
               type="button"
               onClick={() => setActiveTab(tab.key as "recent" | "favorite")}
-              className={`h-9 flex-1 rounded-full text-sm font-black transition-colors ${
+              className={`h-9 flex-1 rounded-full text-sm font-semibold transition-colors ${
                 activeTab === tab.key
-                  ? "bg-[#f45f9c] text-white shadow-[0_10px_20px_rgba(231,84,145,0.18)]"
-                  : "bg-white text-[#a76886] hover:bg-[#fff0f7]"
+                  ? "bg-primary text-white"
+                  : "bg-white text-muted hover:bg-tint"
               }`}
             >
               {tab.label}
@@ -81,15 +81,15 @@ export default function SearchDropdown({
       )}
 
       {!hasQuery && activeTab === "recent" && (
-        <div className="flex items-center justify-between border-b border-[#ffe1ed] px-4 py-2 text-xs font-bold text-[#a76886]">
+        <div className="flex items-center justify-between border-b border-line px-4 py-2 text-xs font-medium text-muted">
           <span>최근 검색 저장</span>
           <button
             type="button"
             onClick={toggleSaveRecent}
-            className={`rounded-full px-3 py-1 font-black ${
+            className={`rounded-md px-3 py-1 font-bold ${
               saveEnabled
-                ? "bg-[#f45f9c] text-white"
-                : "bg-[#fff0f7] text-[#bd7b98]"
+                ? "bg-primary text-white"
+                : "bg-tint text-faint"
             }`}
           >
             {saveEnabled ? "ON" : "OFF"}
@@ -115,10 +115,10 @@ export default function SearchDropdown({
                     onSelect(item);
                   }
                 }}
-                className="flex w-full items-center justify-between rounded-[1.1rem] p-2 text-left transition-colors hover:bg-[#fff0f7]"
+                className="flex w-full items-center justify-between rounded-lg p-2 text-left transition-colors hover:bg-tint"
               >
                 <div className="flex min-w-0 items-center gap-3">
-                  <div className="h-10 w-10 shrink-0 overflow-hidden rounded-[0.9rem] bg-[#fff0f7] ring-1 ring-[#ffd1e3]">
+                  <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md bg-tint ring-1 ring-line">
                     {item.profileUrl ? (
                       <ExternalImage
                         src={item.profileUrl}
@@ -128,23 +128,23 @@ export default function SearchDropdown({
                         sizes="40px"
                         className="h-full w-full object-cover"
                         loading="lazy"
-                        fallback={<div className="h-full w-full bg-[#fff0f7]" />}
+                        fallback={<div className="h-full w-full bg-tint" />}
                       />
                     ) : (
-                      <div className="h-full w-full bg-[#fff0f7]" />
+                      <div className="h-full w-full bg-tint" />
                     )}
                   </div>
 
                   <div className="min-w-0">
                     <div className="flex min-w-0 items-center">
-                      <span className="truncate text-sm font-black text-[#69324b]">
+                      <span className="truncate text-sm font-semibold text-ink">
                         {item.gameName}
                       </span>
-                      <span className="ml-1 shrink-0 text-sm font-black text-[#a76886]">
+                      <span className="ml-1 shrink-0 text-sm font-semibold text-muted">
                         #{item.tagLine}
                       </span>
                     </div>
-                    <span className="text-xs font-bold text-[#bd7b98]">
+                    <span className="text-xs font-medium text-faint">
                       Level {item.level ?? "none"}
                     </span>
                   </div>
@@ -159,14 +159,14 @@ export default function SearchDropdown({
                     }}
                     aria-label="즐겨찾기 토글"
                     className={`rounded-full p-1.5 ${
-                      favorite ? "text-[#f45f9c]" : "text-[#bd7b98]"
+                      favorite ? "text-primary" : "text-faint"
                     } hover:bg-white`}
                   >
                     <Star className="h-4 w-4" />
                   </button>
                   <button
                     type="button"
-                    className="rounded-full p-1.5 text-[#bd7b98] hover:bg-white hover:text-[#e75491]"
+                    className="rounded-md p-1.5 text-faint hover:bg-white hover:text-primary"
                     onClick={(e) => {
                       e.stopPropagation();
                       removeSummoner(item);
@@ -180,7 +180,7 @@ export default function SearchDropdown({
             );
           })
         ) : (
-          <div className="py-8 text-center text-sm font-black text-[#a76886]">
+          <div className="py-8 text-center text-sm font-semibold text-muted">
             {hasQuery
               ? "일치하는 소환사 정보가 없습니다."
               : activeTab === "recent"

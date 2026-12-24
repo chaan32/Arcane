@@ -1,3 +1,4 @@
+export { getCommunityDragonChampionIconUrl as getChampionFallbackIconUrl } from "@/services/dataDragonApi";
 import {
   getDataDragonChampionIconUrl,
   getDataDragonItemIconUrl,

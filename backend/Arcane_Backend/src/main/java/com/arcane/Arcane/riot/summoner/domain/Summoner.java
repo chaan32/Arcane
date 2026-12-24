@@ -19,6 +19,7 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -37,17 +38,25 @@ public class Summoner {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "trimmed_game_name", length = 100, nullable = false)
+    // 이름 세 칸은 워커 SummonerEntity와 정의가 같아야 한다. 다르면 두 서비스가 켜질 때마다 테이블을 서로 바꾼다.
+    @Column(name = "trimmed_game_name")
     private String trimmedGameName;
 
-    @Column(name = "game_name", length = 100, nullable = false)
+    @Column(name = "game_name")
     private String gameName;
 
-    @Column(name="tag_line", length = 20, nullable = false)
+    @Column(name = "tag_line")
     private String tagLine;
 
-    @Column(name = "puuid", length = 100, nullable = false, unique = true)
+    /** 키 1 번호를 아직 모르는 소환사의 임시 puuid 접두사. 워커 SummonerIdentityStore와 같은 값이다. */
+    public static final String PLACEHOLDER = "k2:";
+
+    // 임시 값이 실제 번호로 바뀐 뒤, 먼저 읽어 둔 객체가 저장되면서 되돌리지 않도록 엔티티로는 수정하지 않는다.
+    @Column(name = "puuid", length = 100, nullable = false, unique = true, updatable = false)
     private String puuid;
+
+    @Column(name = "puuid2", length = 100, unique = true, updatable = false)
+    private String puuid2;
 
     @Column(name = "icon")
     private Integer iconId;
@@ -86,6 +95,9 @@ public class Summoner {
     @Column(name = "update_at")
     private LocalDateTime updatedAt;
 
+    @Column(name = "match_refreshed_at_ms", insertable = false, updatable = false)
+    private Long matchRefreshedAtMs;
+
     @OneToMany(mappedBy = "summoner")
     @JsonIgnore
     private List<MatchParticipant> matchHistory;
@@ -103,6 +115,10 @@ public class Summoner {
         this.updatedAt = LocalDateTime.now();
     }
 
+
+    public boolean hasPlaceholderPuuid() {
+        return puuid != null && puuid.startsWith(PLACEHOLDER);
+    }
 
     public static Summoner update(SummonerDto dto) {
         return Summoner.builder()
@@ -200,6 +216,10 @@ public class Summoner {
     public void updateProfile(ProfileResDto profileResDto){
         this.iconId = profileResDto.getProfileIconId();
         this.level = profileResDto.getSummonerLevel();
+    }
+
+    public Instant getMatchRefreshedAt() {
+        return matchRefreshedAtMs == null ? null : Instant.ofEpochMilli(matchRefreshedAtMs);
     }
 
     public void markRefreshed() {

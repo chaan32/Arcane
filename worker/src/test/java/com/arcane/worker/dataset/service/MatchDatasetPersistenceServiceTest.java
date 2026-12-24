@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -18,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.mock;
 
 @ExtendWith(MockitoExtension.class)
 class MatchDatasetPersistenceServiceTest {
@@ -51,20 +54,22 @@ class MatchDatasetPersistenceServiceTest {
                     if (resultType == Long.class && sql.contains("match_info")) {
                         return 100L;
                     }
-                    if (resultType == Long.class && sql.contains("summoner")) {
-                        return summonerIdSequence.getAndIncrement();
-                    }
                     if (resultType == Integer.class && sql.contains("COUNT(*)")) {
                         return participantInsertCount.get();
                     }
                     throw new IllegalArgumentException("Unexpected query: " + sql);
                 });
 
+        SummonerIdentityStore summoners = mock(SummonerIdentityStore.class);
+        when(summoners.findOrCreate(anyString(), anyString(), anyString()))
+                .thenAnswer(invocation -> summonerIdSequence.getAndIncrement());
+        PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
+        when(transactions.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        MatchScoreClient scores = mock(MatchScoreClient.class);
+        when(scores.predict(any(), any())).thenReturn(java.util.Collections.nCopies(10, 61));
         MatchDatasetPersistenceService service = new MatchDatasetPersistenceService(
-                jdbcTemplate,
-                mongoTemplate,
-                objectMapper
-        );
+                jdbcTemplate, mongoTemplate, objectMapper, summoners, transactions, scores);
+
 
         MatchDatasetPersistenceService.PersistResult result = service.persist(
                 "KR_TEST_MATCH",

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Image from "next/image";
 import { useChampionDetail } from "@/hooks/useChampionDetail";
 import { LaneSelector } from "./_components/LaneSelector";
 import { ChampionDetailHeader } from "./_components/ChampionDetailHeader";
@@ -31,30 +32,32 @@ export default function ChampionPage({
     }
   }, [data.length, laneIndex]);
 
+  const splashUrl = skill?.imageFull
+    ? `https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${skill.imageFull.replace(".png", "_0.jpg")}`
+    : null;
+
   // 하단 탭 관리
   const tabs = [
-    { id: "빌드", label: "챔피언명 빌드" },
+    { id: "빌드", label: "빌드" },
     { id: "정보", label: "기본 정보" },
     { id: "패치", label: "패치 정보" },
   ];
 
   // ========= 데탑 먼저 진행  =========
   return (
-    <main className="flex flex-col text-[#69324b] lg:min-h-[calc(100vh-5rem)] lg:pt-[0.5rem]">
+    <main className="flex flex-col text-ink lg:min-h-[calc(100vh-4rem)]">
       {/* 상단 챔피언 요약 세션*/}
-      <section className="relative w-full">
-        {/* 배경 그라데이션 부분 */}
-        <div
-          className="absolute inset-0"
-          style={{
-            background:
-              "linear-gradient(135deg, rgba(255, 194, 219, 0.7), rgba(255, 250, 253, 0.2))",
-            filter: "blur(12px)",
-          }}
-        />
-        {/* 콘텐츠 영역 */}
-        {/* 배경 그라데이션 때문에 z-10을 줌 */}
-        <div className="relative flex flex-col z-10 lg:px-[10rem] lg:py-[2.5rem]">
+      <section className="relative isolate w-full overflow-x-clip bg-pine text-white">
+        {splashUrl && (
+          <Image
+            src={splashUrl}
+            alt=""
+            fill
+            sizes="(min-width: 1024px) 60vw, 100vw"
+            className="-z-10 object-cover object-[center_20%] opacity-60 mask-l-from-20% lg:left-auto! lg:w-3/5!"
+          />
+        )}
+        <div className="mx-auto flex max-w-[84rem] flex-col gap-6 px-4 py-8 lg:py-10">
           {/* 라인 선택 탭 */}
           {hasAnalysisData && (
             <LaneSelector
@@ -75,16 +78,16 @@ export default function ChampionPage({
       </section>
 
       {/* 2. 중간 콘텐츠 영역 */}
-      <div className="w-full lg:px-[10rem] lg:pt-[3rem]">
-        <nav className="flex gap-[0.25rem]">
+      <div className="mx-auto w-full max-w-[84rem] px-4 pt-6">
+        <nav className="flex gap-5 border-b border-line">
           {tabs.map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`lg:px-[1rem] lg:py-[0.5rem] transition-all rounded-t-[0.25rem] cursor-pointer ${
+              className={`-mb-px cursor-pointer border-b-2 py-2.5 text-base font-semibold transition-colors ${
                 activeTab === tab.id
-                  ? "bg-[#ff7aae] text-white text-d-body2-r shadow-[0_8px_18px_rgba(244,114,182,0.22)]"
-                  : "bg-transparent text-[#a76886] text-d-body2 hover:text-[#d94683]"
+                  ? "border-primary text-ink"
+                  : "border-transparent text-muted hover:text-ink"
               }`}
             >
               {tab.label}
@@ -93,7 +96,7 @@ export default function ChampionPage({
         </nav>
 
         {/* 탭 내용 영역  */}
-        <div className="lg:px-[1.25rem] lg:mb-[2.5rem] border border-[#ffd1e3] bg-white/90 rounded-b-[0.75rem] shadow-[0_18px_42px_rgba(244,114,182,0.14)]">
+        <div className="mt-4 mb-6 overflow-x-auto rounded-xl border border-line bg-white px-4 lg:px-5">
           {/* 챔피언 빌드 영역 */}
           {activeTab === "빌드" && (
             <ChampionBuildTab

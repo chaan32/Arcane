@@ -16,7 +16,7 @@ interface SummonerSpellsProps {
 }
 
 const spellImageClassName =
-  "h-[3.4rem] w-[3.4rem] bg-[#fff0f7] rounded-[0.65rem] border border-[#ffd1e3]";
+  "h-[3.4rem] w-[3.4rem] bg-tint rounded-md border border-line";
 
 const getSpellImageUrl = (imageFull?: string | null, version?: string | null) => {
   if (!imageFull) return null;
@@ -82,10 +82,10 @@ export function SummonerSpells({
   if (spellOptions.length === 0) {
     return (
       <div className="flex flex-col">
-        <h3 className="mb-[0.75rem] text-d-body3 text-text-default">
+        <h3 className="mb-[0.75rem] text-d-body3 text-ink">
           소환사 주문 사용 비율
         </h3>
-        <div className="flex h-[5.25rem] items-center rounded-[0.875rem] border border-[#ffd1e3] bg-[#fff7fb] px-[1rem] text-d-body3-r text-[#a76886]">
+        <div className="flex h-[5.25rem] items-center rounded-md border border-line bg-subtle px-[1rem] text-d-body3-r text-muted">
           주문 분석 데이터가 없습니다.
         </div>
       </div>
@@ -94,7 +94,7 @@ export function SummonerSpells({
 
   return (
     <div className="flex flex-col">
-      <h3 className="mb-[0.75rem] text-d-body3 text-text-default">
+      <h3 className="mb-[0.75rem] text-d-body3 text-ink">
         소환사 주문 사용 비율
       </h3>
       <div className="flex gap-[0.75rem]">
@@ -107,9 +107,9 @@ export function SummonerSpells({
           return (
             <div
               key={`${firstSpellId}-${secondSpellId}`}
-              className="flex min-w-[9.25rem] flex-col gap-[0.55rem] rounded-[0.875rem] border border-[#ffd1e3] bg-white/95 px-[0.9rem] py-[0.8rem] shadow-[0_12px_24px_rgba(244,114,182,0.10)]"
+              className="flex min-w-[9.25rem] flex-col gap-[0.55rem] rounded-md border border-line bg-white px-[0.9rem] py-[0.8rem]"
             >
-              <span className="w-fit rounded-full bg-[#fff0f7] px-[0.55rem] py-[0.15rem] text-[0.75rem] font-black text-[#e75491]">
+              <span className="w-fit rounded-md bg-tint px-[0.55rem] py-[0.15rem] text-[0.75rem] font-semibold text-primary">
                 TOP {idx + 1}
               </span>
               <div className="flex gap-[0.5rem]">
@@ -117,12 +117,12 @@ export function SummonerSpells({
                 <SpellImage src={secondSpellImage} alt={`spell-${secondSpellId}`} />
               </div>
               {option.pickRate != null && (
-                <span className="text-[0.82rem] font-black text-[#69324b]">
+                <span className="text-[0.82rem] font-semibold text-ink">
                   {Number(option.pickRate).toFixed(1)}%
                 </span>
               )}
               {option.games != null && (
-                <span className="text-[0.72rem] font-bold text-[#a76886]">
+                <span className="text-[0.72rem] font-medium text-muted">
                   {option.games.toLocaleString()}게임
                 </span>
               )}

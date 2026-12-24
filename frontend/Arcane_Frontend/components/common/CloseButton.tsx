@@ -12,9 +12,11 @@ interface CloseButtonProps {
 export default function CloseButton({ className, onClick }: CloseButtonProps) {
   return (
     <button
+      type="button"
+      aria-label="닫기"
       onClick={onClick}
       className={cn(
-        "flex items-center justify-center bg-gray-200 rounded-[0.75rem] p-[0.38rem] text-text-default cursor-pointer",
+        "flex items-center justify-center bg-tint rounded-md p-[0.38rem] text-ink cursor-pointer",
         className
       )}
     >

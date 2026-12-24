@@ -18,12 +18,13 @@ export default function SearchButton({
     <button
       type={type}
       onClick={onClick}
+      aria-label="검색"
       className={cn(
-        "flex items-center justify-center bg-blue-300 rounded-full cursor-pointer text-white shadow-[0_12px_24px_rgba(231,84,145,0.22)] transition-all hover:-translate-y-0.5 hover:bg-[#e75491]",
+        "flex items-center justify-center bg-primary rounded-md cursor-pointer text-white transition-all hover:bg-primary",
         className
       )}
     >
-      <Search className="w-[1rem] h-[1rem] lg:w-[1.75rem] lg:h-[1.75rem]" />
+      <Search className="h-5 w-5" />
     </button>
   );
 }

@@ -12,7 +12,6 @@ import com.arcane.worker.riot.dto.FromRiotRankerResDto;
 import com.arcane.worker.riot.dto.ProfileResDto;
 import com.arcane.worker.riot.dto.RiotAccountDto;
 import com.arcane.worker.riot.service.RiotApiService;
-import com.arcane.worker.summoner.entity.SummonerEntity;
 import com.arcane.worker.summoner.service.SummonerService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,8 +19,8 @@ import org.springframework.stereotype.Service;
 
 import java.util.LinkedList;
 import java.util.List;
-import java.util.Optional;
 import java.util.Queue;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -120,18 +119,15 @@ public class RankingService {
                 left.getLeaguePoints()
         ));
 
-        int processedCount = 0;
-        for (RiotRankerDto entry : entries) {
-            if (processedCount >= limit) {
-                break;
-            }
-            SummonerEntity summoner = updateScore(entry, tier);
-            if (summoner == null) {
-                continue;
-            }
-
-            redisRankerDtos.add(RedisRankerDto.of(summoner));
-            processedCount++;
+        // 랭커마다 따로 조회하지 않고 묶어서 읽고 갱신한다
+        for (int from = 0; from < entries.size() && redisRankerDtos.size() < limit; ) {
+            int to = Math.min(entries.size(),
+                    from + Math.min(SummonerService.CHUNK, limit - redisRankerDtos.size()));
+            List<RiotRankerDto> chunk = entries.subList(from, to);
+            saveNewSummoners(chunk);
+            summonerService.updateRankerScores(tier, chunk)
+                    .forEach(summoner -> redisRankerDtos.add(RedisRankerDto.of(summoner)));
+            from = to;
         }
 
         return redisRankerDtos;
@@ -145,15 +141,23 @@ public class RankingService {
         return event.payload().limit();
     }
 
-    private SummonerEntity updateScore(RiotRankerDto ranker, Tier tier) throws InterruptedException {
-        String puuid = ranker.getPuuid();
-        SummonerEntity summoner = getSummoner(puuid);
-
-        if (summoner == null) {
-            return null;
+    /** DB에 없는 랭커만 Riot에서 받아 저장한다. Riot에도 없는 사람은 저장되지 않아 순위에서 빠진다. */
+    private void saveNewSummoners(List<RiotRankerDto> rankers) throws InterruptedException {
+        Set<String> known = summonerService.findKnownPuuids(rankers.stream().map(RiotRankerDto::getPuuid).toList());
+        for (RiotRankerDto ranker : rankers) {
+            if (known.contains(ranker.getPuuid())) {
+                continue;
+            }
+            log.info(logMessage(
+                    "RankingService.saveNewSummoners",
+                    "DB 소환사 없음",
+                    "puuid=" + ranker.getPuuid()
+            ));
+            RiotAccountDto account = getNewSummonerInformation(ranker.getPuuid());
+            if (account != null) {
+                summonerService.saveSummoner(account);
+            }
         }
-
-        return summonerService.updateRankerScore(summoner.getPuuid(), tier, ranker);
     }
 
     private RiotAccountDto getNewSummonerInformation(String puuid) throws InterruptedException {
@@ -222,22 +226,15 @@ public class RankingService {
     private void storeProfile(List<String> puuids) throws InterruptedException {
         int index = 1;
 
-        for (String puuid : puuids) {
-            SummonerEntity summoner = getSummoner(puuid);
-            if (summoner == null) {
-                continue;
-            }
+        for (String puuid : summonerService.findPuuidsWithoutProfile(puuids)) {
+            log.info(logMessage(
+                    "RankingService.storeProfile",
+                    "프로필 요청",
+                    "index=" + index++ + " | puuid=" + puuid
+            ));
 
-            if (summoner.getIconId() == null || summoner.getLevel() == null) {
-                log.info(logMessage(
-                        "RankingService.storeProfile",
-                        "프로필 요청",
-                        "index=" + index++ + " | puuid=" + puuid
-                ));
-
-                ProfileResDto profileResDto = requestProfileToRiot(puuid);
-                summonerService.updateProfile(puuid, profileResDto);
-            }
+            ProfileResDto profileResDto = requestProfileToRiot(puuid);
+            summonerService.updateProfile(puuid, profileResDto);
         }
     }
 
@@ -273,27 +270,6 @@ public class RankingService {
                 "retryCount=3 | puuid=" + puuid
         ));
         return null;
-    }
-
-    private SummonerEntity getSummoner(String puuid) throws InterruptedException {
-        Optional<SummonerEntity> optionalSummoner = summonerService.getSummonerByPuuid(puuid);
-
-        if (optionalSummoner.isPresent()) {
-            return optionalSummoner.get();
-        }
-
-        log.info(logMessage(
-                "RankingService.getSummoner",
-                "DB 소환사 없음",
-                "puuid=" + puuid
-        ));
-
-        RiotAccountDto riotAccountDto = getNewSummonerInformation(puuid);
-        if (riotAccountDto == null) {
-            return null;
-        }
-
-        return summonerService.saveSummoner(riotAccountDto);
     }
 
     private String logMessage(String method, String status, String detail) {

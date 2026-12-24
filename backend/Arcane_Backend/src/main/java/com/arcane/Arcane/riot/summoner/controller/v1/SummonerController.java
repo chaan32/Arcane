@@ -1,7 +1,9 @@
 package com.arcane.Arcane.riot.summoner.controller.v1;
 
+import com.arcane.Arcane.common.Exception.Fail.TooManyRequestFail;
 import com.arcane.Arcane.common.Exception.RiotAPI.CannotFoundSummoner;
 import com.arcane.Arcane.riot.Match.dto.v3.MatchInfoResDto;
+import com.arcane.Arcane.riot.Match.dto.MatchTimelineResponse;
 import com.arcane.Arcane.riot.Match.service.MatchService;
 import com.arcane.Arcane.riot.RiotInform.dto.MasteryDto;
 import com.arcane.Arcane.riot.RiotInform.dto.ProfileResDto;
@@ -10,15 +12,15 @@ import com.arcane.Arcane.riot.summoner.dto.SummonerSearchDto;
 import com.arcane.Arcane.riot.summoner.dto.SummonerTierResDto;
 import com.arcane.Arcane.riot.summoner.service.SummonerSearchService;
 import com.arcane.Arcane.riot.summoner.service.SummonerService;
-import com.fasterxml.jackson.databind.JsonNode;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.swagger.v3.oas.annotations.Operation;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Queue;
 
 @RestController
@@ -29,6 +31,7 @@ public class SummonerController {
     private final SummonerService summonerService;
     private final SummonerSearchService summonerSearchService;
     private final MatchService matchService;
+    private final MeterRegistry meterRegistry;
 
     /** gameName과 tagLine을 통해서 티어 정보를 검색하는 API이다.
      *
@@ -71,8 +74,19 @@ public class SummonerController {
     @GetMapping("/matches/{page}")
     public ResponseEntity<Queue<MatchInfoResDto>> summonerMatchesFinal(@RequestParam String gameName, @RequestParam String tagLine,
                                                                        @RequestParam Boolean refresh, @PathVariable int page) throws CannotFoundSummoner {
-        Queue<MatchInfoResDto> matchDtos = summonerService.getSummonerMatches(gameName, tagLine, refresh, page);
-        return ResponseEntity.ok(matchDtos);
+        try {
+            SummonerService.MatchHistory history = summonerService.loadMatchHistory(gameName, tagLine, refresh, page);
+            meterRegistry.counter("arcane.match.history.requests", "outcome", history.stored() ? "stored" : "live")
+                    .increment();
+            if (history.stored()) {
+                return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                        .header("X-Arcane-Match-Source", "stored").body(history.matches());
+            }
+            return ResponseEntity.ok(history.matches());
+        } catch (TooManyRequestFail limited) {
+            meterRegistry.counter("arcane.match.history.requests", "outcome", "rate_limited").increment();
+            throw limited;
+        }
     }
 
 
@@ -145,9 +159,8 @@ public class SummonerController {
 
     @Operation(summary = "매치 참가자별 timeline 얻기", description = "한 matchId의 타임라인을 한 번만 조회해서 PUUID별 이벤트로 반환합니다.")
     @GetMapping("/match/timeline/all")
-    public ResponseEntity<Map<String, List<JsonNode>>> getMatchTimelineByParticipants(@RequestParam String matchId) {
-        Map<String, List<JsonNode>> eventsByPuuid = matchService.findEventsByMatchId(matchId);
-        return ResponseEntity.ok(eventsByPuuid);
+    public MatchTimelineResponse getMatchTimelineByParticipants(@RequestParam String matchId) {
+        return new MatchTimelineResponse(matchService.findEventsByMatchId(matchId));
     }
 
 

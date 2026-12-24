@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
 try:
@@ -109,7 +109,9 @@ def predict_score(request: ScorePredictRequest) -> float:
 
 
 @app.post("/predict/batch", response_model=list[ScorePredictResult])
-def predict_scores(request: ScorePredictBatchRequest) -> list[ScorePredictResult]:
+def predict_scores(request: ScorePredictBatchRequest, x_require_model: bool = Header(default=False)) -> list[ScorePredictResult]:
+    if x_require_model and predictor is None:
+        raise HTTPException(status_code=503, detail="Regression model is not loaded")
     scores = predict_features([item.features for item in request.items])
     return [
         ScorePredictResult(itemId=item.itemId, score=scores[index])

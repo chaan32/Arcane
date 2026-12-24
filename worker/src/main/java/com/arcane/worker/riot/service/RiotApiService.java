@@ -30,7 +30,8 @@ public class RiotApiService {
     private static final String ASIA_BASE_URL = "https://asia.api.riotgames.com";
     private static final String KR_BASE_URL = "https://kr.api.riotgames.com";
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate;
+    private final RiotCallGate gate;
 
     /**
      * 티어별 랭킹 정보 조회 (Challenger, Grandmaster, Master)
@@ -52,6 +53,7 @@ public class RiotApiService {
         headers.set("X-Riot-Token", apiKey);
 
         HttpEntity<?> entity = new HttpEntity<>(headers);
+        gate.admit(RiotMatchBudget.Routing.KR, RiotMatchBudget.Method.LEAGUE, apiKey);
         try {
             log.info(logMessage(
                     "RiotApiService.getLeagueByTier",
@@ -76,6 +78,7 @@ public class RiotApiService {
             return body;
 
         } catch (HttpClientErrorException.TooManyRequests e) {
+            gate.limited(RiotMatchBudget.Routing.KR, RiotMatchBudget.Method.LEAGUE, apiKey, e);
             log.warn(logMessage(
                     "RiotApiService.getLeagueByTier",
                     "Riot 429",
@@ -117,6 +120,7 @@ public class RiotApiService {
 
         HttpEntity<?> entity = new HttpEntity<>(headers);
 
+        gate.admit(RiotMatchBudget.Routing.ASIA, RiotMatchBudget.Method.ACCOUNT, apiKey);
         try {
             log.info(logMessage(
                     "RiotApiService.getSummonerByPuuid",
@@ -132,6 +136,7 @@ public class RiotApiService {
             return response.getBody();
 
         } catch (HttpClientErrorException.TooManyRequests e){
+            gate.limited(RiotMatchBudget.Routing.ASIA, RiotMatchBudget.Method.ACCOUNT, apiKey, e);
             log.warn(logMessage(
                     "RiotApiService.getSummonerByPuuid",
                     "Riot 429",
@@ -167,6 +172,7 @@ public class RiotApiService {
 
         HttpEntity<?> entity = new HttpEntity<>(headers);
 
+        gate.admit(RiotMatchBudget.Routing.KR, RiotMatchBudget.Method.SUMMONER, apiKey);
         try {
             log.info(logMessage(
                     "RiotApiService.getProfileInfo",
@@ -181,6 +187,7 @@ public class RiotApiService {
             );
             return ProfileResDto.of(response.getBody());
         } catch (HttpClientErrorException.TooManyRequests e) {
+            gate.limited(RiotMatchBudget.Routing.KR, RiotMatchBudget.Method.SUMMONER, apiKey, e);
             log.warn(logMessage(
                     "RiotApiService.getProfileInfo",
                     "Riot 429",

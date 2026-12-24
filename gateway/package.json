@@ -1,0 +1,16 @@
+{
+  "name": "arcane-match-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ARCANE Riot Match-v5 gateway",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "ioredis": "^6.2.0"
+  }
+}

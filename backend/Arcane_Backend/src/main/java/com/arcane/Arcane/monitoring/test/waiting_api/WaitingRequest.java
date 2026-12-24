@@ -1,9 +1,5 @@
 package com.arcane.Arcane.monitoring.test.waiting_api;
 
-import lombok.Getter;
+import jakarta.validation.constraints.NotBlank;
 
-@Getter
-public class WaitingRequest {
-    private String name;
-    private String phone;
-}
+public record WaitingRequest(@NotBlank String name, @NotBlank String phone) {}

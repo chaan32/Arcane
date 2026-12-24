@@ -27,6 +27,11 @@ services:
       - "6379:6379"
     volumes:
       - arcane-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   kafka:
     image: apache/kafka:3.7.2
@@ -53,6 +58,12 @@ services:
       KAFKA_LOG_DIRS: /var/lib/kafka/data
     volumes:
       - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-broker-api-versions.sh", "--bootstrap-server", "localhost:9092"]
+      interval: 30s
+      timeout: 15s
+      start_period: 60s
+      retries: 3
 
   mongodb:
     image: mongo:7
@@ -62,11 +73,18 @@ services:
       - "27017:27017"
     volumes:
       - arcane-mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 30s
+      timeout: 15s
+      start_period: 30s
+      retries: 3
 
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:9.1.0
     container_name: elasticsearch-test
     restart: unless-stopped
+    mem_limit: ${ES_MEM_LIMIT:-1536m}
     environment:
       discovery.type: single-node
       xpack.security.enabled: "false"
@@ -76,6 +94,12 @@ services:
       - "9200:9200"
     volumes:
       - elasticsearch-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=3s"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
 
   logstash:
     image: docker.elastic.co/logstash/logstash:9.1.0
@@ -150,6 +174,9 @@ services:
     image: arcane-ai:local
     container_name: arcane-ai
     restart: unless-stopped
+    mem_limit: ${AI_MEM_LIMIT:-1536m}
+    volumes:
+      - ./ai/Arcane_AI/models:/app/models:ro
     ports:
       - "8864:8864"
     environment:
@@ -163,11 +190,40 @@ services:
       ARCANE_DB_NAME: arcane_db
       ARCANE_DB_USER: ${SPRING_DATASOURCE_USERNAME:-root}
       ARCANE_DB_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-arcane1234}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json, urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8864/health', timeout=3))['model_loaded'] is True"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 8
     depends_on:
       arcane-db:
         condition: service_healthy
       kafka:
         condition: service_started
+
+  match-gateway:
+    build:
+      context: ./gateway
+    image: arcane-match-gateway:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8090"
+    environment:
+      RIOT_MATCH_SHORT_LIMIT: "${RIOT_MATCH_SHORT_LIMIT:-20}"
+      RIOT_MATCH_LONG_LIMIT: "${RIOT_MATCH_LONG_LIMIT:-100}"
+      RIOT_MATCH_WORKER_PERCENT: "${RIOT_MATCH_WORKER_PERCENT:-50}"
+      RIOT_MATCH_MAX_INFLIGHT: "${RIOT_MATCH_MAX_INFLIGHT:-8}"
+      RIOT_MATCH_WORKER_INFLIGHT: "${RIOT_MATCH_WORKER_INFLIGHT:-4}"
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    volumes:
+      - ./gateway/logs:/app/logs
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8090/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   api-server:
     build:
@@ -175,17 +231,24 @@ services:
     image: arcane-api:local
     container_name: arcane-api
     restart: unless-stopped
+    mem_limit: ${API_MEM_LIMIT:-1536m}
     env_file:
       - ./backend/Arcane_Backend/.env
     ports:
       - "8080:8080"
     environment:
+      JAVA_OPTS: ${API_JAVA_OPTS:--XX:MaxRAMPercentage=65}
+      MANAGEMENT_SERVER_ADDRESS: 0.0.0.0
+      RIOT_MATCH_BASE_URL: http://match-gateway:8090/interactive
+      RIOT_GATEWAY_KEY_SELECTION: "${RIOT_GATEWAY_KEY_SELECTION:-false}"
       SPRING_DATASOURCE_URL: jdbc:mysql://arcane-db:3306/arcane_db?serverTimezone=Asia/Seoul&useUnicode=true&characterEncoding=utf8
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
       SPRING_DATA_MONGODB_URI: mongodb://mongodb:27017/arcane_match
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       MODELING_PYTHON_URL: http://ai-server:8864
+      ARCANE_ADMIN_WORKER_BASE_URL: http://worker-server:7749
+      ARCANE_ADMIN_GATEWAY_BASE_URL: http://match-gateway:8090
       ELASTICSEARCH_URL: http://elasticsearch:9200
       OAUTH2_SUCCESS_REDIRECT_URI: http://localhost:3000/oauth/callback
       OAUTH2_FAILURE_REDIRECT_URI: http://localhost:3000/oauth/callback
@@ -193,10 +256,20 @@ services:
       SPRING_SERVLET_MULTIPART_MAX_REQUEST_SIZE: 20MB
       ARCANE_ADMIN_API_LOG_DIR: /app/logs
       ARCANE_ADMIN_WORKER_LOG_DIR: /app/worker-logs
+      ARCANE_ADMIN_GATEWAY_LOG_DIR: /app/gateway-logs
     volumes:
       - ./backend/Arcane_Backend/logs:/app/logs
       - ./worker/logs:/app/worker-logs:ro
+      - ./gateway/logs:/app/gateway-logs:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 120s
+      retries: 4
     depends_on:
+      match-gateway:
+        condition: service_started
       arcane-db:
         condition: service_healthy
       redis:
@@ -216,11 +289,14 @@ services:
     image: arcane-worker:local
     container_name: arcane-worker
     restart: unless-stopped
+    mem_limit: ${WORKER_MEM_LIMIT:-2g}
     env_file:
       - ./worker/.env
     ports:
       - "7749:7749"
     environment:
+      JAVA_OPTS: ${WORKER_JAVA_OPTS:--XX:MaxRAMPercentage=65}
+      MODELING_PYTHON_URL: http://ai-server:8864
       SPRING_DATASOURCE_URL: jdbc:mysql://arcane-db:3306/arcane_db?serverTimezone=Asia/Seoul&useUnicode=true&characterEncoding=utf8
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
@@ -228,6 +304,12 @@ services:
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
     volumes:
       - ./worker/logs:/app/logs
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7749/actuator/health/readiness"]
+      interval: 15s
+      timeout: 5s
+      start_period: 120s
+      retries: 4
     depends_on:
       arcane-db:
         condition: service_healthy
@@ -243,7 +325,7 @@ services:
       context: ./frontend/Arcane_Frontend
       args:
         NEXT_PUBLIC_API_URL: http://localhost:8080
-        NEXT_PUBLIC_DDRAGON_VERSION: ${NEXT_PUBLIC_DDRAGON_VERSION:-16.11.1}
+        NEXT_PUBLIC_DDRAGON_VERSION: ${NEXT_PUBLIC_DDRAGON_VERSION:-latest}
     image: arcane-frontend:local
     container_name: arcane-frontend
     restart: unless-stopped

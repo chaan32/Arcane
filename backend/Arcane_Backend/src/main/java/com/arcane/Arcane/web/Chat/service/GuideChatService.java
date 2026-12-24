@@ -14,9 +14,15 @@ import com.arcane.Arcane.web.User.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.ArrayList;
+import java.util.Collections;
+import org.springframework.data.domain.PageRequest;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -30,7 +36,7 @@ public class GuideChatService {
 
     public record SocketMessageResult(
             GuideChatDto.MessageResponse message,
-            GuideChatDto.RoomResponse room,
+            Map<String, GuideChatDto.RoomResponse> userRooms,
             List<String> participantLoginIds
     ) {
     }
@@ -38,10 +44,22 @@ public class GuideChatService {
     @Transactional(readOnly = true)
     public List<GuideChatDto.RoomResponse> findMyRooms(String loginId) {
         User me = userService.getCurrentUser(loginId);
-        List<GuideChatDto.RoomResponse> rooms = roomRepository.findByAuthorOrReaderOrderByUpdatedAtDesc(me, me).stream()
-                .filter(room -> room.isVisibleTo(me))
-                .map(this::toRoomResponse)
-                .filter(room -> !room.getMessages().isEmpty())
+        List<GuideChatRoom> visibleRooms = roomRepository.findByAuthorOrReaderOrderByUpdatedAtDesc(me, me)
+                .stream().filter(room -> room.isVisibleTo(me)).toList();
+        if (visibleRooms.isEmpty()) {
+            return List.of();
+        }
+
+        List<Long> roomIds = visibleRooms.stream().map(GuideChatRoom::getId).toList();
+        Map<Long, GuideChatMessage> messagesByRoom = messageRepository.findLatestByRoomIds(roomIds)
+                .stream().collect(Collectors.toMap(message -> message.getRoom().getId(), message -> message));
+        Map<Long, Long> unreadByRoom = messageRepository.countUnreadByRoomIds(roomIds, me)
+                .stream().collect(Collectors.toMap(GuideChatMessageRepository.UnreadCount::getRoomId,
+                        GuideChatMessageRepository.UnreadCount::getUnreadCount));
+        List<GuideChatDto.RoomResponse> rooms = visibleRooms.stream()
+                .filter(room -> messagesByRoom.containsKey(room.getId()))
+                .map(room -> GuideChatDto.RoomResponse.summary(room, messagesByRoom.get(room.getId()),
+                        unreadByRoom.getOrDefault(room.getId(), 0L)))
                 .toList();
         log.info(
                 ApiLogSupport.BUSINESS_FLOW,
@@ -51,6 +69,25 @@ public class GuideChatService {
                 "userId=" + me.getId() + ", roomCount=" + rooms.size()
         );
         return rooms;
+    }
+
+    @Transactional(readOnly = true)
+    public GuideChatDto.RoomResponse findRoom(Long roomId, String loginId) {
+        return findRoom(roomId, loginId, null, 50);
+    }
+
+    @Transactional(readOnly = true)
+    public GuideChatDto.RoomResponse findRoom(Long roomId, String loginId, Long beforeId, int size) {
+        if (size < 1 || size > 100 || (beforeId != null && beforeId <= 0)) {
+            throw new IllegalArgumentException("조회 개수는 1~100, 커서는 양수여야 합니다.");
+        }
+        User me = userService.getCurrentUser(loginId);
+        GuideChatRoom room = roomRepository.findById(roomId)
+                .orElseThrow(() -> new IllegalArgumentException("채팅방을 찾을 수 없습니다."));
+        if (!room.hasParticipant(me)) {
+            throw new AccessDeniedException("이 채팅방을 조회할 수 없습니다.");
+        }
+        return page(room, me, beforeId, size);
     }
 
     public GuideChatDto.RoomResponse openGuideRoom(Long guideId, String loginId) throws CannotFoundGuide {
@@ -80,7 +117,7 @@ public class GuideChatService {
                 "SUCCESS",
                 "roomId=" + room.getId() + ", guideId=" + guideId + ", readerId=" + me.getId()
         );
-        return toRoomResponse(room);
+        return toRoomResponse(room, me);
     }
 
     // Stomp 메세지 전송용 메소드
@@ -114,64 +151,22 @@ public class GuideChatService {
         );
         return new SocketMessageResult(
                 GuideChatDto.MessageResponse.of(savedMsg),
-                toRoomResponse(room),
+                userSummaries(room, savedMsg),
                 List.of(room.getAuthor().getLoginId(), room.getReader().getLoginId())
         );
     }
 
-    @Transactional
-    public GuideChatDto.RoomResponse readRoom(Long roomId, String loginId) {
-        User me = userService.getCurrentUser(loginId);
-        GuideChatRoom room = roomRepository.findById(roomId).orElseThrow(
-                ()-> new IllegalArgumentException("채팅방을 찾을 수 없습니다.")
-        );
-
-        if (room.hasParticipant(me) == false){
-            throw new IllegalStateException("이 채팅방을 읽을 수 없습니다.");
-        }
-
-        // 리스트로 가져와서
-        List<GuideChatMessage> unReadMessages = messageRepository.findByRoomAndSenderNotAndReadFalse(room, me);
-
-        // 포문 돌려서 읽음 처리
-        unReadMessages.forEach(GuideChatMessage::markRead);
-
-        log.info(
-                ApiLogSupport.BUSINESS_FLOW,
-                "chat",
-                "readRoom",
-                "SUCCESS",
-                "roomId=" + roomId + ", readerId=" + me.getId() + ", readCount=" + unReadMessages.size()
-        );
-        return toRoomResponse(room);
-    }
-
-
-    public GuideChatDto.RoomResponse sendMessage(Long roomId, String loginId, String content) {
+    public GuideChatDto.ReadReceipt readRoom(Long roomId, String loginId, Long throughMessageId) {
         User me = userService.getCurrentUser(loginId);
         GuideChatRoom room = roomRepository.findById(roomId)
                 .orElseThrow(() -> new IllegalArgumentException("채팅방을 찾을 수 없습니다."));
-
-        if (!room.hasParticipant(me)) {
-            throw new IllegalArgumentException("이 채팅방에 메시지를 보낼 수 없습니다.");
+        if (!room.hasParticipant(me)) throw new AccessDeniedException("이 채팅방을 읽을 수 없습니다.");
+        if (throughMessageId == null || !messageRepository.existsByIdAndRoomId(throughMessageId, roomId)) {
+            throw new IllegalArgumentException("해당 방에서 확인한 메시지 ID가 필요합니다.");
         }
-        if (room.isBlocked()) {
-            throw new IllegalStateException("차단된 대화입니다. 더 이상 메시지를 보낼 수 없습니다.");
-        }
-
-        GuideChatMessage message = GuideChatMessage.of(room, me, content);
-        messageRepository.save(message);
-        room.restoreForAll();
-        room.touch();
-
-        log.info(
-                ApiLogSupport.BUSINESS_FLOW,
-                "chat",
-                "sendMessage",
-                "SUCCESS",
-                "roomId=" + roomId + ", senderId=" + me.getId() + ", contentLength=" + safeContentLength(content)
-        );
-        return toRoomResponse(room);
+        messageRepository.markReadThrough(roomId, me, throughMessageId);
+        return new GuideChatDto.ReadReceipt("read", roomId, me.getId(), throughMessageId,
+                messageRepository.countByRoomAndSenderNotAndReadFalse(room, me));
     }
 
     public GuideChatDto.RoomResponse blockRoom(Long roomId, String loginId) {
@@ -193,7 +188,7 @@ public class GuideChatService {
                 "BLOCKED",
                 "roomId=" + roomId + ", blockedByUserId=" + me.getId()
         );
-        return toRoomResponse(room);
+        return toRoomResponse(room, me);
     }
 
     public void hideRoom(Long roomId, String loginId) {
@@ -211,11 +206,27 @@ public class GuideChatService {
         );
     }
 
-    private GuideChatDto.RoomResponse toRoomResponse(GuideChatRoom room) {
-        return GuideChatDto.RoomResponse.of(
-                room,
-                messageRepository.findByRoomOrderByCreatedAtAsc(room)
-        );
+    private Map<String, GuideChatDto.RoomResponse> userSummaries(GuideChatRoom room, GuideChatMessage message) {
+        Map<String, GuideChatDto.RoomResponse> updates = new java.util.LinkedHashMap<>();
+        for (User participant : List.of(room.getAuthor(), room.getReader())) {
+            updates.put(participant.getLoginId(), GuideChatDto.RoomResponse.summary(room, message,
+                    messageRepository.countByRoomAndSenderNotAndReadFalse(room, participant)));
+        }
+        return updates;
+    }
+
+    private GuideChatDto.RoomResponse toRoomResponse(GuideChatRoom room, User me) {
+        return page(room, me, null, 50);
+    }
+
+    private GuideChatDto.RoomResponse page(GuideChatRoom room, User me, Long beforeId, int size) {
+        List<GuideChatMessage> rows = messageRepository.findPage(room.getId(),
+                beforeId == null ? Long.MAX_VALUE : beforeId, PageRequest.of(0, size + 1));
+        boolean hasMore = rows.size() > size;
+        List<GuideChatMessage> page = new ArrayList<>(rows.subList(0, Math.min(size, rows.size())));
+        Collections.reverse(page);
+        return GuideChatDto.RoomResponse.page(room, page, hasMore,
+                messageRepository.countByRoomAndSenderNotAndReadFalse(room, me));
     }
 
     private int safeContentLength(String content) {

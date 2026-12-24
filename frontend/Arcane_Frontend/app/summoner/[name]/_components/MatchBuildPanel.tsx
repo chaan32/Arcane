@@ -10,6 +10,7 @@ import { fetchMatchTimelineByParticipants } from "@/services/matchTimelineApi";
 import { getParticipantLabel } from "../_lib/summonerFormatters";
 import type { Match, MatchParticipant } from "../_types/summonerTypes";
 import {
+  getChampionFallbackIconUrl,
   getChampionIconUrl,
   getChampionSpellIconUrl,
   getItemIconUrl,
@@ -81,10 +82,10 @@ const ITEM_ACTION_BADGE: Record<ItemBuildEntry["action"], string> = {
 };
 
 const ITEM_ACTION_CLASS: Record<ItemBuildEntry["action"], string> = {
-  purchase: "bg-[#f45f9c] text-white",
-  sell: "bg-[#f3a1bd] text-white",
-  destroy: "bg-[#ff6b7f] text-white",
-  undo: "bg-[#7d5368] text-white",
+  purchase: "bg-primary text-white",
+  sell: "bg-primary-line text-white",
+  destroy: "bg-loss text-white",
+  undo: "bg-muted text-white",
 };
 
 const MAX_SKILL_LEVEL = 18;
@@ -370,7 +371,9 @@ export const MatchBuildPanel = memo(function MatchBuildPanel({
 
   const selectedParticipant =
     participants.find((participant) => participant.puuid === selectedPuuid) ??
-    participants.find((participant) => participant.puuid === match.myData.puuid) ??
+    participants.find(
+      (participant) => participant.puuid === match.myData.puuid
+    ) ??
     participants[0];
   const gameVersion = match.metaData.gameVersion;
   const resolvedTimelineKey = useMemo(
@@ -393,7 +396,7 @@ export const MatchBuildPanel = memo(function MatchBuildPanel({
   const timelineEvents = useMemo(
     () =>
       resolvedTimelineKey
-        ? timelineEventsByPuuid[resolvedTimelineKey] ?? []
+        ? (timelineEventsByPuuid[resolvedTimelineKey] ?? [])
         : [],
     [resolvedTimelineKey, timelineEventsByPuuid]
   );
@@ -489,31 +492,34 @@ export const MatchBuildPanel = memo(function MatchBuildPanel({
 
   if (!selectedParticipant) {
     return (
-      <div className="p-6 text-center text-sm font-bold text-[#a76886]">
+      <div className="p-6 text-center text-sm font-medium text-muted">
         참가자 정보를 찾을 수 없습니다.
       </div>
     );
   }
 
   return (
-    <div className="space-y-4 bg-[#fffafd] p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[1.25rem] border border-[#f8dce8]/80 bg-white/85 px-4 py-3 shadow-[0_16px_36px_rgba(98,56,77,0.08)]">
+    <div className="space-y-2 bg-subtle p-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-white px-3 py-2">
         <div className="flex items-center gap-3">
           <MatchImage
             src={getChampionIconUrl(
               selectedParticipant.championNameEn,
               gameVersion
             )}
+            fallbackSrc={getChampionFallbackIconUrl(
+              selectedParticipant.championId
+            )}
             alt={selectedParticipant.championNameKo}
             width={42}
             height={42}
-            className="rounded-2xl"
+            className="rounded-lg"
           />
           <div>
-            <p className="text-sm font-black text-[#69324b]">
+            <p className="text-sm font-semibold text-ink">
               {getParticipantLabel(selectedParticipant)}
             </p>
-            <p className="text-xs font-bold text-[#a76886]">
+            <p className="text-xs font-medium text-muted">
               {selectedParticipant.championNameKo} 빌드 분석
             </p>
           </div>
@@ -522,7 +528,7 @@ export const MatchBuildPanel = memo(function MatchBuildPanel({
         <select
           value={selectedPuuid}
           onChange={(event) => setSelectedPuuid(event.target.value)}
-          className="min-w-64 rounded-full border border-[#ffc9dd] bg-[#fff7fb] px-4 py-2 text-sm font-black text-[#69324b] outline-none transition-colors hover:bg-white focus:border-[#f45f9c]"
+          className="min-w-64 rounded-md border border-line bg-subtle px-4 py-2 text-sm font-semibold text-ink outline-none transition-colors hover:bg-white focus:border-primary"
         >
           {participants.map((participant) => (
             <option key={participant.puuid} value={participant.puuid}>
@@ -533,27 +539,26 @@ export const MatchBuildPanel = memo(function MatchBuildPanel({
       </div>
 
       {isLoading ? (
-        <div className="flex min-h-64 flex-col items-center justify-center gap-3 rounded-[1.25rem] border border-[#f8dce8]/80 bg-white/80 text-[#a76886]">
-          <Loader2 className="h-8 w-8 animate-spin text-[#f45f9c]" />
-          <p className="text-sm font-black">타임라인 빌드를 불러오는 중입니다.</p>
+        <div className="flex min-h-64 flex-col items-center justify-center gap-3 rounded-lg border border-line bg-white text-muted">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
+          <p className="text-sm font-semibold">
+            타임라인 빌드를 불러오는 중입니다.
+          </p>
         </div>
       ) : errorMessage ? (
-        <div className="flex min-h-64 flex-col items-center justify-center gap-3 rounded-[1.25rem] border border-[#f8dce8]/80 bg-white/80 text-[#a76886]">
-          <PackageOpen className="h-8 w-8 text-[#f45f9c]" />
-          <p className="text-sm font-black">{errorMessage}</p>
+        <div className="flex min-h-64 flex-col items-center justify-center gap-3 rounded-lg border border-line bg-white text-muted">
+          <PackageOpen className="h-8 w-8 text-primary" />
+          <p className="text-sm font-semibold">{errorMessage}</p>
         </div>
       ) : (
         <>
           <BuildSection title="아이템 빌드">
             {itemGroups.length > 0 ? (
-              <div className="flex flex-wrap items-start gap-x-4 gap-y-5">
+              <div className="flex flex-wrap items-start gap-x-1.5 gap-y-3">
                 {itemGroups.map((group, groupIndex) => (
-                  <div
-                    key={group.minute}
-                    className="flex items-center gap-3"
-                  >
-                    <div className="flex flex-col items-center gap-2">
-                      <div className="flex min-h-12 items-center gap-1 rounded-2xl bg-[#fff0f7] px-2 py-2">
+                  <div key={group.minute} className="flex items-center gap-1.5">
+                    <div className="flex flex-col items-center gap-1">
+                      <div className="flex items-center gap-1 rounded-md bg-tint p-1.5">
                         {group.items.map((item) => (
                           <div
                             key={`${item.timestamp}-${item.itemId}-${item.action}-${item.eventIndex}`}
@@ -565,23 +570,23 @@ export const MatchBuildPanel = memo(function MatchBuildPanel({
                               alt={`${item.itemId}`}
                               width={34}
                               height={34}
-                              className="rounded-xl border border-white/80 shadow-[0_8px_18px_rgba(98,56,77,0.14)]"
+                              className="rounded-lg border border-line"
                             />
                             <span
-                              className={`absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-black ${ITEM_ACTION_CLASS[item.action]}`}
+                              className={`absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-semibold ${ITEM_ACTION_CLASS[item.action]}`}
                             >
                               {ITEM_ACTION_BADGE[item.action]}
                             </span>
                           </div>
                         ))}
                       </div>
-                      <span className="text-sm font-black text-[#69324b]">
+                      <span className="text-[13px] font-medium text-muted">
                         {group.minute}분
                       </span>
                     </div>
 
                     {groupIndex < itemGroups.length - 1 && (
-                      <ChevronRight className="mt-4 h-5 w-5 text-[#c88ca8]" />
+                      <ChevronRight className="mb-5 h-4 w-4 text-faint" />
                     )}
                   </div>
                 ))}
@@ -593,95 +598,59 @@ export const MatchBuildPanel = memo(function MatchBuildPanel({
 
           <BuildSection title="스킬 빌드">
             {skillEntries.length > 0 ? (
-              <div className="grid gap-5 xl:grid-cols-[19rem_1fr]">
-                <div className="rounded-[1.25rem] bg-[#fff7fb] p-4">
-                  <p className="mb-3 text-xs font-black text-[#a76886]">
-                    초반 스킬 순서
-                  </p>
-                  <div className="flex items-center gap-3">
-                    {skillEntries.slice(0, 3).map((entry, index) => (
-                      <div
-                        key={`${entry.order}-${entry.skillSlot}`}
-                        className="flex items-center gap-3"
-                      >
-                        <SkillIcon
-                          iconUrl={skillIconBySlot[entry.skillSlot]}
-                          skillSlot={entry.skillSlot}
-                          size={48}
-                        />
-                        {index < Math.min(3, skillEntries.length) - 1 && (
-                          <ChevronRight className="h-5 w-5 text-[#c88ca8]" />
-                        )}
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="mt-5 border-t border-[#f8dce8]/80 pt-4">
-                    <p className="mb-3 text-xs font-black text-[#a76886]">
-                      스킬 마스터 순서
-                    </p>
-                    {skillMasterPriority.length > 0 ? (
-                      <div className="space-y-2">
-                        {skillMasterPriority.map((entry, index) => (
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-x-10 gap-y-3">
+                  {[
+                    {
+                      label: "초반 순서",
+                      slots: skillEntries
+                        .slice(0, 3)
+                        .map((entry) => entry.skillSlot),
+                    },
+                    {
+                      label: "마스터 순서",
+                      slots: skillMasterPriority.map(
+                        (entry) => entry.skillSlot
+                      ),
+                    },
+                  ].map((group) => (
+                    <div key={group.label} className="flex items-center gap-3">
+                      <span className="text-[13px] text-muted">
+                        {group.label}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {group.slots.map((slot, index) => (
                           <div
-                            key={`skill-master-${entry.skillSlot}`}
-                            className="flex items-center justify-between gap-3 rounded-2xl bg-white/80 px-3 py-2 shadow-[0_10px_20px_rgba(98,56,77,0.06)]"
-                            title={
-                              entry.isMaxed
-                                ? `${SKILL_LABEL_BY_SLOT[entry.skillSlot]} ${entry.maxedOrder}레벨에 마스터 완료`
-                                : `${SKILL_LABEL_BY_SLOT[entry.skillSlot]} ${entry.count}번 투자`
-                            }
+                            key={`${slot}-${index}`}
+                            className="flex items-center gap-1.5"
                           >
-                            <div className="flex items-center gap-2">
-                              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#f45f9c] text-xs font-black text-white">
-                                {index + 1}
-                              </span>
-                              <SkillIcon
-                                iconUrl={skillIconBySlot[entry.skillSlot]}
-                                skillSlot={entry.skillSlot}
-                                size={34}
-                              />
-                              <div className="leading-tight">
-                                <p className="text-sm font-black text-[#69324b]">
-                                  {SKILL_LABEL_BY_SLOT[entry.skillSlot]}
-                                </p>
-                                <p className="text-[11px] font-bold text-[#a76886]">
-                                  {entry.count}/5 포인트
-                                </p>
-                              </div>
-                            </div>
-                            <span
-                              className={`rounded-full px-2.5 py-1 text-[11px] font-black ${
-                                entry.isMaxed
-                                  ? "bg-[#69324b] text-white"
-                                  : "bg-[#fff0f7] text-[#a76886]"
-                              }`}
-                            >
-                              {entry.isMaxed ? "완성" : "진행"}
-                            </span>
+                            {index > 0 && (
+                              <ChevronRight className="h-4 w-4 text-faint" />
+                            )}
+                            <SkillIcon
+                              iconUrl={skillIconBySlot[slot]}
+                              skillSlot={slot}
+                              size={36}
+                            />
                           </div>
                         ))}
                       </div>
-                    ) : (
-                      <p className="rounded-2xl bg-white/80 px-3 py-4 text-center text-xs font-bold text-[#a76886]">
-                        스킬 투자 정보가 없습니다.
-                      </p>
-                    )}
-                  </div>
+                    </div>
+                  ))}
                 </div>
 
-                <div className="overflow-x-auto rounded-[1.25rem] bg-[#fff7fb] p-3">
+                <div className="overflow-x-auto">
                   <div
-                    className="grid min-w-[48rem] overflow-hidden rounded-2xl border border-[#f8dce8]/80 bg-white/80"
+                    className="grid min-w-[48rem] overflow-hidden rounded-lg border border-line bg-white"
                     style={{
                       gridTemplateColumns: `3rem repeat(${MAX_SKILL_LEVEL}, minmax(2.1rem, 1fr))`,
                     }}
                   >
-                    <div className="bg-[#f8e8f0]" />
+                    <div className="bg-tint" />
                     {Array.from({ length: MAX_SKILL_LEVEL }, (_, index) => (
                       <div
                         key={`skill-level-head-${index + 1}`}
-                        className="border-l border-[#f8dce8]/80 bg-[#f8e8f0] py-2 text-center text-xs font-black text-[#a76886]"
+                        className="border-l border-line bg-tint py-1 text-center text-xs font-semibold text-muted"
                       >
                         {index + 1}
                       </div>
@@ -720,18 +689,18 @@ function BuildSection({
   title: string;
 }) {
   return (
-    <section className="overflow-hidden rounded-[1.25rem] border border-[#f8dce8]/80 bg-white/90 shadow-[0_16px_36px_rgba(98,56,77,0.08)]">
-      <div className="border-b border-[#f8dce8]/80 bg-[#fff7fb] px-4 py-3">
-        <h4 className="text-lg font-black text-[#69324b]">{title}</h4>
+    <section className="overflow-hidden rounded-lg border border-line bg-white">
+      <div className="border-b border-line bg-subtle px-3 py-1.5">
+        <h4 className="text-[15px] font-bold text-ink">{title}</h4>
       </div>
-      <div className="p-4">{children}</div>
+      <div className="p-3">{children}</div>
     </section>
   );
 }
 
 function EmptyBuildMessage({ message }: { message: string }) {
   return (
-    <div className="flex min-h-28 items-center justify-center rounded-[1.25rem] bg-[#fff7fb] text-sm font-black text-[#a76886]">
+    <div className="flex items-center justify-center rounded-lg bg-subtle py-5 text-sm font-semibold text-muted">
       {message}
     </div>
   );
@@ -753,10 +722,10 @@ function SkillIcon({
         alt={SKILL_LABEL_BY_SLOT[skillSlot]}
         width={size}
         height={size}
-        className="rounded-2xl border border-white/80 shadow-[0_10px_22px_rgba(98,56,77,0.14)]"
-        placeholderClassName="rounded-2xl bg-[#f8e8f0]/80"
+        className="rounded-lg border border-line"
+        placeholderClassName="rounded-lg bg-tint"
       />
-      <span className="absolute -bottom-1 -right-1 flex h-6 min-w-6 items-center justify-center rounded-full bg-[#69324b] px-1 text-xs font-black text-white">
+      <span className="absolute -bottom-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded bg-ink px-1 text-[11px] font-semibold text-white">
         {SKILL_LABEL_BY_SLOT[skillSlot]}
       </span>
     </div>
@@ -774,8 +743,8 @@ function SkillMatrixRow({
 }) {
   return (
     <>
-      <div className="flex items-center justify-center border-t border-[#f8dce8]/80 bg-[#f8e8f0]">
-        <SkillIcon iconUrl={skillIconUrl} skillSlot={skillSlot} size={30} />
+      <div className="flex items-center justify-center border-t border-line bg-tint">
+        <SkillIcon iconUrl={skillIconUrl} skillSlot={skillSlot} size={28} />
       </div>
       {Array.from({ length: MAX_SKILL_LEVEL }, (_, index) => {
         const order = index + 1;
@@ -785,7 +754,7 @@ function SkillMatrixRow({
         return (
           <div
             key={`${skillSlot}-${order}`}
-            className="flex h-11 items-center justify-center border-l border-t border-[#f8dce8]/80 bg-white/70"
+            className="flex h-9 items-center justify-center border-l border-t border-line bg-white"
             title={
               isCurrentSkill
                 ? `${order}레벨 · ${entry.minute}분 · ${SKILL_LABEL_BY_SLOT[skillSlot]} ${entry.rankInSkill}레벨${entry.isSkillMaxed ? " · 마스터 완료" : ""}`
@@ -794,10 +763,8 @@ function SkillMatrixRow({
           >
             {isCurrentSkill && (
               <span
-                className={`flex h-full w-full items-center justify-center bg-[#f45f9c] text-base font-black text-white ${
-                  entry.isSkillMaxed
-                    ? "ring-4 ring-inset ring-[#69324b] shadow-[inset_0_0_0_2px_rgba(255,255,255,0.92)]"
-                    : ""
+                className={`flex h-full w-full items-center justify-center bg-primary text-base font-bold text-white ${
+                  entry.isSkillMaxed ? "ring-4 ring-inset ring-ink" : ""
                 }`}
               >
                 {order}
@@ -840,9 +807,8 @@ function RuneSummary({
   ]);
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[1.1fr_1fr_0.85fr]">
+    <div className="grid gap-2 xl:grid-cols-[1.1fr_1fr_0.75fr]">
       <RuneTreeColumn
-        accentClassName="from-[#ff5f7e] to-[#f45f9c]"
         rune={rune}
         runeIds={mainSelections}
         styleId={mainStyleId}
@@ -850,7 +816,6 @@ function RuneSummary({
         typeLabel="주 룬"
       />
       <RuneTreeColumn
-        accentClassName="from-[#49c6bd] to-[#8f7bff]"
         rune={rune}
         runeIds={subSelections}
         styleId={subStyleId}
@@ -869,14 +834,12 @@ const compactRuneIds = (runeIds: Array<number | null | undefined>) =>
   );
 
 function RuneTreeColumn({
-  accentClassName,
   rune,
   runeIds,
   styleId,
   title,
   typeLabel,
 }: {
-  accentClassName: string;
   rune: Record<number, Rune> | null;
   runeIds: number[];
   styleId?: number | null;
@@ -887,15 +850,13 @@ function RuneTreeColumn({
   const styleRune = styleId ? rune?.[styleId] : null;
 
   return (
-    <div className="relative overflow-hidden rounded-[1.35rem] bg-[#fff7fb] p-4 shadow-[inset_0_0_0_1px_rgba(248,220,232,0.88)]">
-      <div className="pointer-events-none absolute inset-x-4 top-14 h-px bg-[#f8dce8]/90" />
-      <div className="mb-4 flex items-center justify-between gap-3">
+    <div className="relative overflow-hidden rounded-lg bg-subtle p-3 ring-1 ring-line">
+      <div className="mb-2 flex items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-black text-[#a76886]">{typeLabel}</p>
-          <h5 className="text-xl font-black text-[#69324b]">{title}</h5>
+          <p className="text-xs font-semibold text-muted">{typeLabel}</p>
+          <h5 className="text-base font-bold text-ink">{title}</h5>
         </div>
         <RuneIconFrame
-          accentClassName={accentClassName}
           icon={styleRune?.icon}
           label={styleRune?.name ?? title}
           size={38}
@@ -904,25 +865,23 @@ function RuneTreeColumn({
       </div>
 
       {primaryRuneId ? (
-        <div className="grid gap-4 lg:grid-cols-[6rem_minmax(0,1fr)]">
-          <div className="flex flex-col items-center justify-center rounded-[1.25rem] bg-white/82 px-3 py-4 shadow-[0_14px_30px_rgba(98,56,77,0.08)]">
+        <div className="grid gap-2 lg:grid-cols-[6rem_minmax(0,1fr)]">
+          <div className="flex flex-col items-center justify-center rounded-lg bg-white px-2 py-2">
             <RuneIconFrame
-              accentClassName={accentClassName}
               icon={rune?.[primaryRuneId]?.icon}
               label={rune?.[primaryRuneId]?.name ?? `${primaryRuneId}`}
-              size={58}
+              size={52}
               variant="primary"
             />
-            <p className="mt-3 max-w-full truncate text-center text-xs font-black text-[#69324b]">
+            <p className="mt-1.5 max-w-full truncate text-center text-xs font-semibold text-ink">
               {rune?.[primaryRuneId]?.name ?? "핵심 룬"}
             </p>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-3 gap-2">
             {secondaryRuneIds.map((runeId) => (
               <RuneSelectionTile
                 key={runeId}
-                accentClassName={accentClassName}
                 rune={rune?.[runeId]}
                 runeId={runeId}
               />
@@ -936,25 +895,16 @@ function RuneTreeColumn({
   );
 }
 
-function RuneSelectionTile({
-  accentClassName,
-  rune,
-  runeId,
-}: {
-  accentClassName: string;
-  rune?: Rune;
-  runeId: number;
-}) {
+function RuneSelectionTile({ rune, runeId }: { rune?: Rune; runeId: number }) {
   return (
-    <div className="flex min-h-28 flex-col items-center justify-center rounded-[1.15rem] bg-white/82 px-2 py-3 text-center shadow-[0_12px_24px_rgba(98,56,77,0.07)]">
+    <div className="flex flex-col items-center justify-center rounded-lg bg-white px-2 py-2 text-center">
       <RuneIconFrame
-        accentClassName={accentClassName}
         icon={rune?.icon}
         label={rune?.name ?? `${runeId}`}
-        size={46}
+        size={40}
         variant="selected"
       />
-      <p className="mt-2 line-clamp-2 text-[11px] font-black leading-tight text-[#69324b]">
+      <p className="mt-1.5 line-clamp-2 text-xs font-semibold leading-tight text-ink">
         {rune?.name ?? "선택 룬"}
       </p>
     </div>
@@ -963,36 +913,35 @@ function RuneSelectionTile({
 
 function RuneShardColumn({ runeIds }: { runeIds: number[] }) {
   return (
-    <div className="rounded-[1.35rem] bg-[#fff7fb] p-4 shadow-[inset_0_0_0_1px_rgba(248,220,232,0.88)]">
-      <div className="mb-4">
-        <p className="text-xs font-black text-[#a76886]">능력치</p>
-        <h5 className="text-xl font-black text-[#69324b]">룬 파편</h5>
+    <div className="rounded-lg bg-subtle p-3 ring-1 ring-line">
+      <div className="mb-2">
+        <p className="text-xs font-semibold text-muted">능력치</p>
+        <h5 className="text-base font-bold text-ink">룬 파편</h5>
       </div>
       {runeIds.length > 0 ? (
-        <div className="grid gap-3">
+        <div className="grid gap-1.5">
           {runeIds.map((runeId, index) => {
             const meta = STAT_RUNE_META[runeId];
 
             return (
               <div
                 key={`${index}-${runeId}`}
-                className="flex items-center gap-3 rounded-[1.15rem] bg-white/82 px-3 py-3 shadow-[0_12px_24px_rgba(98,56,77,0.07)]"
+                className="flex items-center gap-3 rounded-lg bg-white px-2.5 py-1"
               >
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#fff0f7] text-xs font-black text-[#f45f9c]">
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-tint text-xs font-semibold text-primary">
                   {index + 1}
                 </span>
                 <RuneIconFrame
-                  accentClassName="from-[#31cfc2] to-[#8f7bff]"
                   icon={meta?.icon}
                   label={meta?.label ?? `${runeId}`}
-                  size={40}
+                  size={28}
                   variant="selected"
                 />
                 <div className="min-w-0">
-                  <p className="text-sm font-black text-[#69324b]">
+                  <p className="text-sm font-semibold text-ink">
                     {meta?.label ?? "룬 파편"}
                   </p>
-                  <p className="text-[11px] font-bold text-[#a76886]">
+                  <p className="text-[11px] font-medium text-muted">
                     {index === 0 ? "공격" : index === 1 ? "유연" : "방어"}
                   </p>
                 </div>
@@ -1008,36 +957,30 @@ function RuneShardColumn({ runeIds }: { runeIds: number[] }) {
 }
 
 function RuneIconFrame({
-  accentClassName,
   icon,
   label,
   size,
   variant,
 }: {
-  accentClassName: string;
   icon?: string | null;
   label: string;
   size: number;
   variant: "primary" | "selected" | "style";
 }) {
   const ringSize =
-    variant === "primary"
-      ? "p-1.5"
-      : variant === "style"
-        ? "p-1"
-        : "p-1";
+    variant === "primary" ? "p-1.5" : variant === "style" ? "p-1" : "p-1";
 
   return (
     <div
-      className={`relative flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${accentClassName} ${ringSize} shadow-[0_12px_28px_rgba(98,56,77,0.16)]`}
+      className={`relative flex shrink-0 items-center justify-center rounded-full bg-primary-line ${ringSize}`}
     >
       <MatchImage
         src={getRuneIconUrl(icon)}
         alt={label}
         width={size}
         height={size}
-        className="rounded-full bg-[#332331] p-1"
-        placeholderClassName="rounded-full bg-[#f8e8f0]/80"
+        className="rounded-full bg-ink p-1"
+        placeholderClassName="rounded-full bg-tint"
       />
     </div>
   );
@@ -1045,7 +988,7 @@ function RuneIconFrame({
 
 function RuneEmptyState() {
   return (
-    <div className="flex min-h-28 items-center justify-center rounded-[1.15rem] bg-white/80 text-xs font-black text-[#a76886]">
+    <div className="flex min-h-28 items-center justify-center rounded-lg bg-white text-xs font-semibold text-muted">
       룬 정보 없음
     </div>
   );

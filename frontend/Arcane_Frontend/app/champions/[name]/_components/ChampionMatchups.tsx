@@ -32,8 +32,8 @@ export function ChampionMatchups({
 }: ChampionMatchupsProps) {
   if (isLoading) {
     return (
-      <section className="w-full lg:px-[10rem] lg:pt-[2.5rem] lg:pb-[5rem]">
-        <div className="flex min-h-[16rem] items-center justify-center rounded-[1rem] border border-[#ffd1e3] bg-white/90 text-d-body3-r text-[#a76886] shadow-[0_18px_42px_rgba(244,114,182,0.14)]">
+      <section className="mx-auto w-full max-w-[84rem] px-4 pb-16">
+        <div className="flex min-h-[16rem] items-center justify-center rounded-lg border border-line bg-white text-d-body3-r text-muted">
           매치업 데이터를 불러오는 중입니다.
         </div>
       </section>
@@ -42,10 +42,10 @@ export function ChampionMatchups({
 
   if (!data[laneIndex]) {
     return (
-      <section className="w-full lg:px-[10rem] lg:pt-[2.5rem] lg:pb-[5rem]">
-        <div className="flex min-h-[16rem] flex-col items-center justify-center gap-[0.5rem] rounded-[1rem] border border-[#ffd1e3] bg-white/90 text-center shadow-[0_18px_42px_rgba(244,114,182,0.14)]">
-          <p className="text-d-body2 text-[#69324b]">매치업 분석 데이터가 없습니다.</p>
-          <p className="text-d-body3-r text-[#a76886]">
+      <section className="mx-auto w-full max-w-[84rem] px-4 pb-16">
+        <div className="flex min-h-[16rem] flex-col items-center justify-center gap-[0.5rem] rounded-lg border border-line bg-white text-center">
+          <p className="text-d-body2 text-ink">매치업 분석 데이터가 없습니다.</p>
+          <p className="text-d-body3-r text-muted">
             수집된 매치 분석이 완료되면 상대 챔피언별 승률이 표시됩니다.
           </p>
         </div>
@@ -54,12 +54,12 @@ export function ChampionMatchups({
   }
 
   return (
-    <section className="w-full lg:px-[10rem] lg:pt-[2.5rem] lg:pb-[5rem]">
-      <div className="grid grid-cols-3 gap-[1.25rem]">
+    <section className="mx-auto w-full max-w-[84rem] px-4 pb-16">
+      <div className="grid gap-4 md:grid-cols-3">
         {matchupCards.map((card) => (
           <div
             key={card.key}
-            className="flex min-h-[23rem] flex-col items-center justify-center rounded-[1.25rem] border border-[#ffd1e3] bg-white/90 px-[1.5rem] py-[2rem] text-center shadow-[0_18px_42px_rgba(244,114,182,0.14)]"
+            className="flex min-h-[18rem] flex-col items-center justify-center rounded-lg border border-line bg-white px-[1.5rem] py-[2rem] text-center"
           >
             <Image
               src="/service-soon-matchup.svg"
@@ -68,11 +68,11 @@ export function ChampionMatchups({
               height={154}
               className="mb-[1.25rem] h-auto w-[13rem]"
             />
-            <h3 className="text-d-body2 text-[#69324b]">{card.title}</h3>
-            <p className="mt-[0.65rem] text-d-body3-r text-[#a76886]">
+            <h3 className="text-d-body2 text-ink">{card.title}</h3>
+            <p className="mt-[0.65rem] text-d-body3-r text-muted">
               {card.message}
             </p>
-            <span className="mt-[1.25rem] rounded-full bg-[#fff0f7] px-[1rem] py-[0.4rem] text-[0.85rem] font-black text-[#e75491]">
+            <span className="mt-[1.25rem] rounded-md bg-tint px-[1rem] py-[0.4rem] text-[0.85rem] font-semibold text-primary">
               서비스 예정
             </span>
           </div>

@@ -1,5 +1,9 @@
 package com.arcane.Arcane.web.Admin.service;
 
+import com.arcane.Arcane.common.Kafka.service.ChampionAnalysisJobStatusService.ChampionAnalysisJobStatus;
+import com.arcane.Arcane.common.Kafka.service.DatasetCollectJobStatusService.DatasetCollectJobStatus;
+import com.arcane.Arcane.common.Kafka.service.GameDataSyncJobStatusService.GameDataSyncJobStatus;
+import com.arcane.Arcane.web.Admin.dto.AdminResponses.*;
 import com.arcane.Arcane.common.Kafka.producer.DatasetCollectProducer;
 import com.arcane.Arcane.common.Kafka.producer.ChampionAnalysisProducer;
 import com.arcane.Arcane.common.Kafka.producer.GameDataSyncProducer;
@@ -36,9 +40,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
@@ -54,6 +56,9 @@ public class AdminDashboardService {
     private static final String WORKER_LOG_FILE_NAME = "arcane-worker-log.log";
     private static final String API_LOG_PREFIX = "arcane-api-log";
     private static final String WORKER_LOG_PREFIX = "arcane-worker-log";
+    private static final String GATEWAY_LOG_PREFIX = "arcane-gateway-log";
+
+    public enum LogServer { API, WORKER, GATEWAY }
     private static final DateTimeFormatter ROLLED_LOG_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH");
     private static final DateTimeFormatter LOG_LABEL_FORMATTER = DateTimeFormatter.ofPattern("yyyy년 M월 d일 HH시");
 
@@ -74,6 +79,9 @@ public class AdminDashboardService {
 
     @Value("${arcane.admin.worker-log-dir:../../worker/logs}")
     private String workerLogDir;
+
+    @Value("${arcane.admin.gateway-log-dir:../../gateway/logs}")
+    private String gatewayLogDir;
 
 
     public String requestRankingUpdate(String loginId) {
@@ -149,24 +157,20 @@ public class AdminDashboardService {
         return jobId;
     }
 
-    public Map<String, Object> dashboard() {
-        Map<String, Object> response = new LinkedHashMap<>();
-        response.put("rankingScheduler", rankingSchedulerStatus());
-        response.put("datasetCollection", datasetCollectionStatus());
-        response.put("championAnalysis", championAnalysisStatus());
-        response.put("gameDataSync", gameDataSyncStatus());
-        response.put("serverStatus", serverStatus());
-        response.put("logs", recentLogs(DEFAULT_LOG_LINES));
+    public Dashboard dashboard(boolean includeLogs) {
+        Dashboard response = new Dashboard(rankingSchedulerStatus(), datasetCollectionStatus(),
+                championAnalysisStatus(), gameDataSyncStatus(), serverStatus(),
+                includeLogs ? recentLogs(DEFAULT_LOG_LINES, null) : null);
         log.info(ApiLogSupport.api(
                 "관리자 대시보드",
                 "AdminDashboardService.dashboard",
                 "조회 완료",
-                "sections=rankingScheduler,datasetCollection,championAnalysis,gameDataSync,serverStatus,logs"
+                "includeLogs=" + includeLogs
         ));
         return response;
     }
 
-    public Map<String, Object> updateRankingScheduler(boolean enabled) {
+    public RankingSchedulerStatus updateRankingScheduler(boolean enabled) {
         rankerScheduler.setAutomaticRankingUpdateEnabled(enabled);
         log.warn(ApiLogSupport.api(
                 "랭킹 스케줄러",
@@ -177,108 +181,84 @@ public class AdminDashboardService {
         return rankingSchedulerStatus();
     }
 
-    public Map<String, Object> rankingSchedulerStatus() {
-        Map<String, Object> status = new LinkedHashMap<>();
-        status.put("enabled", rankerScheduler.isAutomaticRankingUpdateEnabled());
-        status.put("running", rankerScheduler.isRankingUpdateRunning());
-        status.put("intervalMinutes", rankerScheduler.getIntervalMinutes());
-        status.put("lastStartedAt", rankerScheduler.getLastStartedAt());
-        status.put("lastFinishedAt", rankerScheduler.getLastFinishedAt());
-        status.put("lastTrigger", rankerScheduler.getLastTrigger());
-        status.put("lastResult", rankerScheduler.getLastResult());
-        status.put("lastErrorMessage", rankerScheduler.getLastErrorMessage());
-        status.put("latestWorkerJob", rankingUpdateJobStatusService.latestJob());
-        status.put("recentWorkerJobs", rankingUpdateJobStatusService.recentJobs());
-        return status;
+    public RankingSchedulerStatus rankingSchedulerStatus() {
+        return new RankingSchedulerStatus(
+                rankerScheduler.isAutomaticRankingUpdateEnabled(),
+                rankerScheduler.isRankingUpdateRunning(), rankerScheduler.getIntervalMinutes(),
+                rankerScheduler.getLastStartedAt(), rankerScheduler.getLastFinishedAt(),
+                rankerScheduler.getLastTrigger(), rankerScheduler.getLastResult(),
+                rankerScheduler.getLastErrorMessage(), rankingUpdateJobStatusService.latestJob(),
+                rankingUpdateJobStatusService.recentJobs());
     }
 
-    public Map<String, Object> datasetCollectionStatus() {
-        Map<String, Object> status = new LinkedHashMap<>();
-        status.put("latestJob", datasetCollectJobStatusService.latestJob());
-        status.put("recentJobs", datasetCollectJobStatusService.recentJobs());
-        return status;
+    public JobSummary<DatasetCollectJobStatus> datasetCollectionStatus() {
+        return new JobSummary<>(datasetCollectJobStatusService.latestJob(), datasetCollectJobStatusService.recentJobs());
     }
 
-    public Object datasetCollectionJobStatus(String jobId) {
+    public DatasetCollectJobStatus datasetCollectionJobStatus(String jobId) {
         return datasetCollectJobStatusService.findJob(jobId);
     }
 
-    public Map<String, Object> championAnalysisStatus() {
-        Map<String, Object> status = new LinkedHashMap<>();
-        status.put("latestJob", championAnalysisJobStatusService.latestJob());
-        status.put("recentJobs", championAnalysisJobStatusService.recentJobs());
-        return status;
+    public JobSummary<ChampionAnalysisJobStatus> championAnalysisStatus() {
+        return new JobSummary<>(championAnalysisJobStatusService.latestJob(), championAnalysisJobStatusService.recentJobs());
     }
 
-    public Map<String, Object> gameDataSyncStatus() {
-        Map<String, Object> status = new LinkedHashMap<>();
-        status.put("latestJob", gameDataSyncJobStatusService.latestJob());
-        status.put("recentJobs", gameDataSyncJobStatusService.recentJobs());
-        return status;
+    public JobSummary<GameDataSyncJobStatus> gameDataSyncStatus() {
+        return new JobSummary<>(gameDataSyncJobStatusService.latestJob(), gameDataSyncJobStatusService.recentJobs());
     }
 
-    public Map<String, Object> serverStatus() {
+    public ServerStatus serverStatus() {
         Runtime runtime = Runtime.getRuntime();
         MemoryMXBean memoryMXBean = ManagementFactory.getMemoryMXBean();
         MemoryUsage heap = memoryMXBean.getHeapMemoryUsage();
         MemoryUsage nonHeap = memoryMXBean.getNonHeapMemoryUsage();
         ThreadMXBean threadMXBean = ManagementFactory.getThreadMXBean();
 
-        Map<String, Object> status = new LinkedHashMap<>();
-        status.put("generatedAt", LocalDateTime.now());
-        status.put("uptimeMs", ManagementFactory.getRuntimeMXBean().getUptime());
-        status.put("availableProcessors", runtime.availableProcessors());
-        status.put("memory", memoryStatus(heap, nonHeap));
-        status.put("threads", threadStatus(threadMXBean));
-        status.put("cpu", cpuStatus());
-        status.put("http", httpStatus());
-        status.put("monitoring", monitoringLinks());
-        return status;
+        return new ServerStatus(LocalDateTime.now(), ManagementFactory.getRuntimeMXBean().getUptime(),
+                runtime.availableProcessors(), memoryStatus(heap, nonHeap), threadStatus(threadMXBean),
+                cpuStatus(), httpStatus(), new MonitoringLinks("/actuator/health"));
     }
 
-    public Map<String, Object> recentLogs(int lines) {
-        return recentLogs(lines, null);
+    public Logs recentLogs(int lines, String fileName) {
+        return recentLogs(lines, fileName, null);
     }
 
-    public Map<String, Object> recentLogs(int lines, String fileName) {
+    public Logs recentLogs(int lines, String fileName, LogServer server) {
         int safeLines = Math.max(1, Math.min(lines, MAX_LOG_LINES));
-        List<Path> logFiles = listLogFilePaths();
-        List<Map<String, Object>> logFileInfos = logFiles.stream()
+        List<Path> logFiles = logDirectories(server).stream()
+                .flatMap(dir -> listLogFilePaths(dir).stream())
+                .filter(path -> server == null || logServer(path.getFileName().toString()) == server)
+                .sorted(Comparator.comparing(this::isActiveLogFile).reversed()
+                        .thenComparing(this::lastModifiedAt, Comparator.reverseOrder()))
+                .toList();
+        List<LogFile> logFileInfos = logFiles.stream()
                 .map(this::logFileInfo)
                 .toList();
         Optional<Path> selectedLogFile = findSelectedLogFile(logFiles, fileName);
 
-        Map<String, Object> response = new LinkedHashMap<>();
-        response.put("files", logFileInfos);
-        response.put("maxLines", MAX_LOG_LINES);
-
         if (selectedLogFile.isEmpty()) {
-            response.put("selectedFileName", null);
-            response.put("filePath", logDirectoryLabel());
-            response.put("lines", List.of());
-            response.put("activities", List.of());
-            response.put("message", "아직 로그 파일이 생성되지 않았습니다.");
+            if (fileName != null && !fileName.isBlank()) {
+                return new Logs(logFileInfos, MAX_LOG_LINES, fileName, fileName, List.of(), List.of(),
+                        "선택한 로그 파일을 찾을 수 없습니다. 목록에서 다른 파일을 선택해 주세요.");
+            }
             log.warn(ApiLogSupport.api(
                     "관리자 로그 조회",
                     "AdminDashboardService.recentLogs",
                     "파일 없음",
-                    "logDirs=" + logDirectoryLabel()
+                    "logDirs=" + logDirectoryLabel(server)
             ));
-            return response;
+            return new Logs(logFileInfos, MAX_LOG_LINES, null, logDirectoryLabel(server), List.of(), List.of(),
+                    "아직 로그 파일이 생성되지 않았습니다.");
         }
 
         Path selectedPath = selectedLogFile.get();
         Path absolutePath = selectedPath.toAbsolutePath().normalize();
-        response.put("selectedFileName", selectedPath.getFileName().toString());
-        response.put("filePath", absolutePath.toString());
+        String selectedName = selectedPath.getFileName().toString();
 
         try {
             List<String> allLines = readLogLines(selectedPath);
             int fromIndex = Math.max(0, allLines.size() - safeLines);
             List<String> selectedLines = allLines.subList(fromIndex, allLines.size());
-            response.put("lines", selectedLines);
-            response.put("activities", readableActivities(logFiles));
-            response.put("message", "OK");
             log.info(ApiLogSupport.api(
                     "관리자 로그 조회",
                     "AdminDashboardService.recentLogs",
@@ -287,11 +267,9 @@ public class AdminDashboardService {
                             + " | requestedLines=" + lines
                             + " | returnedLines=" + (allLines.size() - fromIndex)
             ));
-            return response;
+            return new Logs(logFileInfos, MAX_LOG_LINES, selectedName, absolutePath.toString(),
+                    selectedLines, readableActivities(allLines, logSource(selectedName)), "OK");
         } catch (Exception e) {
-            response.put("lines", List.of());
-            response.put("activities", readableActivities(logFiles));
-            response.put("message", "로그 파일을 읽지 못했습니다: " + e.getMessage());
             log.error(ApiLogSupport.api(
                             "관리자 로그 조회",
                             "AdminDashboardService.recentLogs",
@@ -300,47 +278,17 @@ public class AdminDashboardService {
                     ),
                     e
             );
-            return response;
+            return new Logs(logFileInfos, MAX_LOG_LINES, selectedName, absolutePath.toString(),
+                    List.of(), List.of(), "로그 파일을 읽지 못했습니다.");
         }
     }
 
-    private List<Map<String, Object>> readableActivities(List<Path> logFiles) {
-        List<Map<String, Object>> activities = new ArrayList<>();
-        List<Path> orderedLogFiles = logFiles.stream()
-                .sorted(Comparator.comparing(this::lastModifiedAt))
-                .toList();
-
-        for (Path logFile : orderedLogFiles) {
-            try {
-                String source = logSource(logFile.getFileName().toString());
-                readLogLines(logFile).stream()
-                        .map(line -> ReadableActivityLog.parse(line, source))
-                        .flatMap(Optional::stream)
-                        .forEach(activities::add);
-            } catch (Exception e) {
-                log.warn(ApiLogSupport.api(
-                        "관리자 운영 이벤트 조회",
-                        "AdminDashboardService.readableActivities",
-                        "로그 파일 건너뜀",
-                        "fileName=" + logFile.getFileName() + " | reason=" + e.getMessage()
-                ));
-            }
+    private List<ReadableActivityLog.Entry> readableActivities(List<String> lines, String source) {
+        List<ReadableActivityLog.Entry> activities = new ArrayList<>();
+        for (int i = lines.size() - 1; i >= 0 && activities.size() < MAX_LOG_LINES; i--) {
+            ReadableActivityLog.parse(lines.get(i), source).ifPresent(activities::add);
         }
-
-        int fromIndex = Math.max(0, activities.size() - MAX_LOG_LINES);
-        return new ArrayList<>(activities.subList(fromIndex, activities.size()));
-    }
-
-    private List<Path> listLogFilePaths() {
-        List<Path> files = new ArrayList<>();
-        logDirectories().forEach(logDir -> files.addAll(listLogFilePaths(logDir)));
-
-        return files.stream()
-                .sorted(Comparator
-                        .comparing(this::isActiveLogFile)
-                        .reversed()
-                        .thenComparing(this::lastModifiedAt, Comparator.reverseOrder()))
-                .toList();
+        return activities.reversed();
     }
 
     private List<Path> listLogFilePaths(Path logDir) {
@@ -369,13 +317,20 @@ public class AdminDashboardService {
     private boolean isSupportedLogFile(Path path) {
         String fileName = path.getFileName().toString();
         boolean supportedExtension = fileName.endsWith(".log") || fileName.endsWith(".log.gz");
-        boolean supportedPrefix = fileName.startsWith(API_LOG_PREFIX) || fileName.startsWith(WORKER_LOG_PREFIX);
+        boolean supportedPrefix = Stream.of(API_LOG_PREFIX, WORKER_LOG_PREFIX, GATEWAY_LOG_PREFIX)
+                .anyMatch(prefix -> fileName.equals(prefix + ".log") || fileName.startsWith(prefix + "--"));
         return supportedExtension && supportedPrefix;
     }
 
-    private List<Path> logDirectories() {
-        return Stream.of(apiLogDir, workerLogDir)
-                .filter(path -> path != null && !path.isBlank())
+    private List<Path> logDirectories(LogServer server) {
+        Stream<String> directories = server == null
+                ? Stream.of(apiLogDir, workerLogDir, gatewayLogDir)
+                : Stream.of(switch (server) {
+                    case API -> apiLogDir;
+                    case WORKER -> workerLogDir;
+                    case GATEWAY -> gatewayLogDir;
+                });
+        return directories.filter(path -> path != null && !path.isBlank())
                 .map(Paths::get)
                 .map(Path::toAbsolutePath)
                 .map(Path::normalize)
@@ -383,31 +338,50 @@ public class AdminDashboardService {
                 .toList();
     }
 
-    private String logDirectoryLabel() {
-        return logDirectories().stream()
+    private String logDirectoryLabel(LogServer server) {
+        return logDirectories(server).stream()
                 .map(Path::toString)
                 .collect(java.util.stream.Collectors.joining(" | "));
     }
 
+    Optional<Path> currentLogFile(LogServer server) {
+        String fileName = currentLogFileName(server);
+        return logDirectories(server).stream()
+                .map(directory -> directory.resolve(fileName))
+                .filter(Files::isRegularFile)
+                .findFirst();
+    }
+
     private boolean isActiveLogFile(Path path) {
         String fileName = path.getFileName().toString();
-        return fileName.equals(API_LOG_FILE_NAME) || fileName.equals(WORKER_LOG_FILE_NAME);
+        return fileName.equals(currentLogFileName(logServer(fileName)));
+    }
+
+    private String currentLogFileName(LogServer server) {
+        return switch (server) {
+            case API -> API_LOG_FILE_NAME;
+            case WORKER -> WORKER_LOG_FILE_NAME;
+            case GATEWAY -> GATEWAY_LOG_PREFIX + "--"
+                    + LocalDateTime.now(ZoneId.of("UTC")).format(ROLLED_LOG_FORMATTER) + ".log";
+        };
+    }
+
+    private LogServer logServer(String fileName) {
+        if (fileName.startsWith(WORKER_LOG_PREFIX)) return LogServer.WORKER;
+        if (fileName.startsWith(GATEWAY_LOG_PREFIX)) return LogServer.GATEWAY;
+        return LogServer.API;
     }
 
     private String logSource(String fileName) {
-        if (fileName.startsWith(WORKER_LOG_PREFIX)) {
-            return "worker";
-        }
-
-        return "api";
+        return logServer(fileName).name().toLowerCase(java.util.Locale.ROOT);
     }
 
     private String logServerName(String fileName) {
-        if (fileName.startsWith(WORKER_LOG_PREFIX)) {
-            return "WORKER 서버";
-        }
-
-        return "API 서버";
+        return switch (logServer(fileName)) {
+            case API -> "API 서버";
+            case WORKER -> "Worker 서버";
+            case GATEWAY -> "Riot Match Gateway";
+        };
     }
 
     private Optional<Path> findSelectedLogFile(List<Path> logFiles, String fileName) {
@@ -422,23 +396,14 @@ public class AdminDashboardService {
         String selectedFileName = Paths.get(fileName).getFileName().toString();
         return logFiles.stream()
                 .filter(path -> path.getFileName().toString().equals(selectedFileName))
-                .findFirst()
-                .or(() -> Optional.of(logFiles.get(0)));
+                .findFirst();
     }
 
-    private Map<String, Object> logFileInfo(Path path) {
+    private LogFile logFileInfo(Path path) {
         String fileName = path.getFileName().toString();
-        Map<String, Object> file = new LinkedHashMap<>();
-        file.put("fileName", fileName);
-        file.put("filePath", path.toAbsolutePath().normalize().toString());
-        file.put("displayName", logDisplayName(fileName));
-        file.put("source", logSource(fileName));
-        file.put("serverName", logServerName(fileName));
-        file.put("active", isActiveLogFile(path));
-        file.put("compressed", fileName.endsWith(".gz"));
-        file.put("sizeBytes", fileSize(path));
-        file.put("lastModifiedAt", lastModifiedAt(path));
-        return file;
+        return new LogFile(fileName, path.toAbsolutePath().normalize().toString(),
+                logDisplayName(fileName), logSource(fileName), logServerName(fileName),
+                isActiveLogFile(path), fileName.endsWith(".gz"), fileSize(path), lastModifiedAt(path));
     }
 
     private String logDisplayName(String fileName) {
@@ -455,7 +420,8 @@ public class AdminDashboardService {
         if (startIndex >= 0 && endIndex > startIndex) {
             String dateToken = fileName.substring(startIndex + 2, endIndex);
             try {
-                return logServerName(fileName) + " " + LocalDateTime.parse(dateToken, ROLLED_LOG_FORMATTER).format(LOG_LABEL_FORMATTER);
+                String timezone = logServer(fileName) == LogServer.GATEWAY ? " (UTC)" : "";
+                return LocalDateTime.parse(dateToken, ROLLED_LOG_FORMATTER).format(LOG_LABEL_FORMATTER) + timezone;
             } catch (Exception ignored) {
                 return fileName;
             }
@@ -498,40 +464,26 @@ public class AdminDashboardService {
         }
     }
 
-    private Map<String, Object> memoryStatus(MemoryUsage heap, MemoryUsage nonHeap) {
-        Map<String, Object> memory = new LinkedHashMap<>();
-        memory.put("heapUsedBytes", heap.getUsed());
-        memory.put("heapCommittedBytes", heap.getCommitted());
-        memory.put("heapMaxBytes", heap.getMax());
-        memory.put("nonHeapUsedBytes", nonHeap.getUsed());
-        memory.put("nonHeapCommittedBytes", nonHeap.getCommitted());
-        memory.put("nonHeapMaxBytes", nonHeap.getMax());
-        return memory;
+    private MemoryStatus memoryStatus(MemoryUsage heap, MemoryUsage nonHeap) {
+        return new MemoryStatus(heap.getUsed(), heap.getCommitted(), heap.getMax(),
+                nonHeap.getUsed(), nonHeap.getCommitted(), nonHeap.getMax());
     }
 
-    private Map<String, Object> threadStatus(ThreadMXBean threadMXBean) {
-        Map<String, Object> threads = new LinkedHashMap<>();
-        threads.put("live", threadMXBean.getThreadCount());
-        threads.put("daemon", threadMXBean.getDaemonThreadCount());
-        threads.put("peak", threadMXBean.getPeakThreadCount());
-        return threads;
+    private ThreadStatus threadStatus(ThreadMXBean threads) {
+        return new ThreadStatus(threads.getThreadCount(), threads.getDaemonThreadCount(), threads.getPeakThreadCount());
     }
 
-    private Map<String, Object> cpuStatus() {
-        Map<String, Object> cpu = new LinkedHashMap<>();
-        java.lang.management.OperatingSystemMXBean osBean = ManagementFactory.getOperatingSystemMXBean();
-        cpu.put("systemLoadAverage", osBean.getSystemLoadAverage());
-
+    private CpuStatus cpuStatus() {
+        var osBean = ManagementFactory.getOperatingSystemMXBean();
+        double loadAverage = osBean.getSystemLoadAverage();
         if (osBean instanceof com.sun.management.OperatingSystemMXBean extendedOsBean) {
-            cpu.put("processCpuLoad", extendedOsBean.getProcessCpuLoad());
-            cpu.put("systemCpuLoad", extendedOsBean.getCpuLoad());
-            cpu.put("committedVirtualMemoryBytes", extendedOsBean.getCommittedVirtualMemorySize());
+            return new CpuStatus(loadAverage, extendedOsBean.getProcessCpuLoad(), extendedOsBean.getCpuLoad(),
+                    extendedOsBean.getCommittedVirtualMemorySize());
         }
-
-        return cpu;
+        return new CpuStatus(loadAverage, null, null, null);
     }
 
-    private Map<String, Object> httpStatus() {
+    private HttpMetrics httpStatus() {
         Collection<Timer> timers = meterRegistry.find("http.server.requests").timers();
         long requestCount = timers.stream()
                 .mapToLong(Timer::count)
@@ -544,18 +496,6 @@ public class AdminDashboardService {
                 .max()
                 .orElse(0);
 
-        Map<String, Object> http = new LinkedHashMap<>();
-        http.put("requestCount", requestCount);
-        http.put("averageMs", requestCount == 0 ? 0 : totalMs / requestCount);
-        http.put("maxMs", maxMs);
-        return http;
-    }
-
-    private Map<String, Object> monitoringLinks() {
-        Map<String, Object> monitoring = new LinkedHashMap<>();
-        monitoring.put("prometheusUrl", "/actuator/prometheus");
-        monitoring.put("metricsUrl", "/actuator/metrics");
-        monitoring.put("healthUrl", "/actuator/health");
-        return monitoring;
+        return new HttpMetrics(requestCount, requestCount == 0 ? 0 : totalMs / requestCount, maxMs);
     }
 }

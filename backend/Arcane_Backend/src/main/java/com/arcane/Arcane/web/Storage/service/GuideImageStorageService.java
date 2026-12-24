@@ -8,7 +8,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 import software.amazon.awssdk.core.exception.SdkClientException;
@@ -18,22 +17,18 @@ import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 
 import java.io.IOException;
+import javax.imageio.ImageIO;
+import javax.imageio.stream.MemoryCacheImageInputStream;
 import java.time.LocalDate;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class GuideImageStorageService {
-    private static final Set<String> ALLOWED_CONTENT_TYPES = Set.of(
-            "image/jpeg",
-            "image/png",
-            "image/webp",
-            "image/gif"
-    );
+    private static final long MAX_IMAGE_PIXELS = 16_000_000;
 
     private static final Map<String, String> EXTENSIONS_BY_CONTENT_TYPE = Map.of(
             "image/jpeg", "jpg",
@@ -46,10 +41,8 @@ public class GuideImageStorageService {
     private final S3StorageProperties properties;
 
     public GuideImageUploadResponse uploadGuideImage(MultipartFile file, User uploader) {
-        validate(file);
-
-        String contentType = normalizeContentType(file.getContentType());
-        String objectKey = createObjectKey(file, contentType, uploader);
+        String contentType = validateImage(file);
+        String objectKey = createObjectKey(contentType, uploader);
 
         try {
             PutObjectRequest request = PutObjectRequest.builder()
@@ -92,7 +85,7 @@ public class GuideImageStorageService {
         }
     }
 
-    private void validate(MultipartFile file) {
+    String validateImage(MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "업로드할 이미지 파일이 없습니다.");
         }
@@ -104,46 +97,41 @@ public class GuideImageStorageService {
             );
         }
 
-        String contentType = normalizeContentType(file.getContentType());
-        if (!ALLOWED_CONTENT_TYPES.contains(contentType)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "png, jpg, webp, gif 이미지만 업로드할 수 있습니다.");
+        try (var input = new MemoryCacheImageInputStream(file.getInputStream())) {
+            var readers = ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) throw invalidImage();
+            var reader = readers.next();
+            try {
+                String format = reader.getFormatName().toLowerCase(Locale.ROOT);
+                String contentType = "image/" + ("jpg".equals(format) ? "jpeg" : format);
+                String declared = file.getContentType();
+                if (!EXTENSIONS_BY_CONTENT_TYPE.containsKey(contentType)
+                        || (declared != null && !contentType.equalsIgnoreCase(declared))) {
+                    throw invalidImage();
+                }
+                reader.setInput(input, true, true);
+                if ((long) reader.getWidth(0) * reader.getHeight(0) > MAX_IMAGE_PIXELS) {
+                    throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "이미지 해상도가 너무 큽니다.");
+                }
+                if (reader.read(0) == null) throw invalidImage();
+                return contentType;
+            } finally {
+                reader.dispose();
+            }
+        } catch (IOException | IllegalArgumentException | IndexOutOfBoundsException invalid) {
+            throw invalidImage();
         }
     }
 
-    private String createObjectKey(MultipartFile file, String contentType, User uploader) {
-        String extension = resolveExtension(file, contentType);
+    private ResponseStatusException invalidImage() {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, "실제로 읽을 수 있는 PNG, JPEG, WebP, GIF 이미지만 업로드할 수 있습니다.");
+    }
+
+    private String createObjectKey(String contentType, User uploader) {
         String prefix = cleanPathSegment(properties.getGuideImagePrefix(), "guides");
         LocalDate today = LocalDate.now();
-
-        return "%s/%d/%04d/%02d/%02d/%s.%s".formatted(
-                prefix,
-                uploader.getId(),
-                today.getYear(),
-                today.getMonthValue(),
-                today.getDayOfMonth(),
-                UUID.randomUUID(),
-                extension
-        );
-    }
-
-    private String resolveExtension(MultipartFile file, String contentType) {
-        String originalFilename = file.getOriginalFilename();
-        String extension = StringUtils.getFilenameExtension(originalFilename);
-
-        if (extension == null || extension.isBlank()) {
-            return EXTENSIONS_BY_CONTENT_TYPE.get(contentType);
-        }
-
-        extension = extension.toLowerCase(Locale.ROOT);
-        if (extension.equals("jpeg")) {
-            return "jpg";
-        }
-
-        if (Set.of("jpg", "png", "webp", "gif").contains(extension)) {
-            return extension;
-        }
-
-        return EXTENSIONS_BY_CONTENT_TYPE.get(contentType);
+        return "%s/%d/%04d/%02d/%02d/%s.%s".formatted(prefix, uploader.getId(), today.getYear(),
+                today.getMonthValue(), today.getDayOfMonth(), UUID.randomUUID(), EXTENSIONS_BY_CONTENT_TYPE.get(contentType));
     }
 
     private String buildPublicUrl(String objectKey) {
@@ -165,10 +153,6 @@ public class GuideImageStorageService {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "S3 버킷 설정이 없습니다.");
         }
         return bucket;
-    }
-
-    private String normalizeContentType(String contentType) {
-        return contentType == null ? "" : contentType.toLowerCase(Locale.ROOT);
     }
 
     private String cleanPathSegment(String value, String fallback) {

@@ -24,7 +24,7 @@ export function ChampionDetailHeader({
     firstInfo?.championName || skill?.nameKo || championDisplayName;
 
   return (
-    <div className="flex items-stretch justify-between gap-[2rem] rounded-[1.5rem] border border-[#ffd1e3] bg-white/90 p-[1.5rem] shadow-[0_22px_46px_rgba(244,114,182,0.16)] backdrop-blur">
+    <div className="flex flex-col gap-6">
       <ChampionProfile
         championNameEn={championNameEn}
         championName={championName}

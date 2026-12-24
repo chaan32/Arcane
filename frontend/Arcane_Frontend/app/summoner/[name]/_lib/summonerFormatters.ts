@@ -106,6 +106,9 @@ export const normalizeTierName = (tier?: string | null) => {
 };
 
 export const getTierShortLabel = (tier?: string | null) => {
+  // 저장된 티어가 없는 것은 언랭크가 아니라 아직 모르는 것이다
+  if (!tier) return "-";
+
   const normalizedTier = normalizeTierName(tier);
 
   if (normalizedTier.includes("GRAND")) return "GM";
@@ -117,7 +120,7 @@ export const getTierShortLabel = (tier?: string | null) => {
 export const getTierBadgeClassName = (tier?: string | null) => {
   const normalizedTier = normalizeTierName(tier);
   const base =
-    "inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md border px-1.5 text-[10px] font-black leading-none tracking-wide";
+    "inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md border px-1.5 text-[10px] font-semibold leading-none tracking-wide";
 
   if (normalizedTier.includes("CHALLENGER")) {
     return `${base} border-[#ffc658]/60 bg-[#fff3bf] text-[#b7791f]`;
@@ -141,16 +144,16 @@ export const getTierBadgeClassName = (tier?: string | null) => {
     return `${base} border-[#f7d36a]/50 bg-[#fef3c7] text-[#b7791f]`;
   }
   if (normalizedTier.includes("SILVER")) {
-    return `${base} border-[#d6c7d1]/50 bg-[#fff0f7] text-[#a76886]`;
+    return `${base} border-line bg-tint text-muted`;
   }
   if (normalizedTier.includes("BRONZE")) {
     return `${base} border-[#f1a67a]/50 bg-[#ffeadb] text-[#b45309]`;
   }
   if (normalizedTier.includes("IRON")) {
-    return `${base} border-[#d6c7d1]/40 bg-[#fff0f7] text-[#a76886]`;
+    return `${base} border-line bg-tint text-muted`;
   }
 
-  return `${base} border-[#ffd1e3] bg-[#fff0f7] text-[#a76886]`;
+  return `${base} border-line bg-tint text-muted`;
 };
 
 export const getParticipantTierBadgeClassName = (player: RankedParticipant) =>
@@ -160,6 +163,8 @@ export const getParticipantTierShortLabel = (player: RankedParticipant) =>
   getTierShortLabel(player.soloRankTier);
 
 export const getTierMetaLabel = (player: RankedParticipant) => {
+  if (!player.soloRankTier) return "";
+
   const normalizedTier = normalizeTierName(player.soloRankTier);
 
   if (normalizedTier === "UNRANKED") return "Unranked";
@@ -167,8 +172,10 @@ export const getTierMetaLabel = (player: RankedParticipant) => {
   return typeof player.soloRankLP === "number" ? `${player.soloRankLP} LP` : "";
 };
 
-export const getAiScoreValue = (player: AiScoreParticipant): number =>
-  player.ourScore ?? player.teamLuckScore ?? 0;
+export const getAiScoreValue = (player: AiScoreParticipant): number | null => {
+  const score = player.ourScore;
+  return typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 100 ? score : null;
+};
 
 export const getAiScoreRank = (
   players: AiScoreParticipant[],
@@ -179,9 +186,10 @@ export const getAiScoreRank = (
   if (!currentPlayer) return null;
 
   const currentScore = getAiScoreValue(currentPlayer);
+  if (currentScore === null || players.some(player => getAiScoreValue(player) === null)) return null;
 
   return (
-    players.filter((player) => getAiScoreValue(player) > currentScore).length +
+    players.filter((player) => (getAiScoreValue(player) ?? -1) > currentScore).length +
     1
   );
 };

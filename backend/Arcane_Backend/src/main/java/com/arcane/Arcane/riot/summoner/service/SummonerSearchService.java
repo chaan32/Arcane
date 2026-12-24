@@ -1,10 +1,13 @@
 package com.arcane.Arcane.riot.summoner.service;
 
+import com.arcane.Arcane.common.Exception.Fail.SearchUnavailableFail;
 import com.arcane.Arcane.common.Logging.ApiLogSupport;
 import com.arcane.Arcane.riot.summoner.domain.Summoner;
 import com.arcane.Arcane.riot.summoner.dto.SummonerKeywordResDto;
 import com.arcane.Arcane.riot.summoner.dto.SummonerSearchDto;
 import com.arcane.Arcane.riot.summoner.repository.SummonerRepository;
+import com.arcane.Arcane.riot.summoner.repository.SummonerIndexRow;
+import org.springframework.data.domain.PageRequest;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -146,25 +149,20 @@ public class SummonerSearchService {
     @Transactional(readOnly = true)
     public SummonerSearchDto.SummonerSearchReindexResponse reindexAllSummoners() {
         long startedAt = System.nanoTime();
+        long upperId = summonerRepository.findMaxId();
         recreateSummonerIndex();
-
-        List<Summoner> summoners = summonerRepository.findAll();
-        List<Summoner> searchableSummoners = summoners.stream()
-                .filter(this::hasSearchableIdentity)
-                .toList();
-        log.info(
-                ApiLogSupport.BUSINESS_FLOW,
-                "summoner-search",
-                "reindexAllSummoners",
-                "BULK_READY",
-                "indexName=" + summonerIndexName + ", totalCount=" + summoners.size()
-                        + ", searchableCount=" + searchableSummoners.size()
-                        + ", skippedInvalidCount=" + (summoners.size() - searchableSummoners.size())
-        );
-
         int indexedCount = 0;
-        if (!searchableSummoners.isEmpty()) {
-            indexedCount = bulkIndex(searchableSummoners);
+        long scannedCount = 0;
+        long afterId = 0;
+        while (afterId < upperId) {
+            List<SummonerIndexRow> batch = summonerRepository
+                    .findByIdGreaterThanAndIdLessThanEqualOrderByIdAsc(afterId, upperId, PageRequest.of(0, 500));
+            if (batch.isEmpty()) break;
+            indexedCount += bulkIndex(batch);
+            scannedCount += batch.size();
+            // Advance even when every row in this page has an invalid search identity.
+            afterId = batch.getLast().getId();
+            log.info("Summoner reindex progress: cursor={}, upperId={}, indexedCount={}", afterId, upperId, indexedCount);
         }
 
         long elapsedMs = elapsedMs(startedAt);
@@ -174,7 +172,7 @@ public class SummonerSearchService {
                 "reindexAllSummoners",
                 "SUCCESS",
                 "indexName=" + summonerIndexName + ", indexedCount=" + indexedCount
-                        + ", skippedInvalidCount=" + (summoners.size() - searchableSummoners.size()) + ", elapsedMs=" + elapsedMs
+                        + ", skippedInvalidCount=" + (scannedCount - indexedCount) + ", elapsedMs=" + elapsedMs
         );
 
         return new SummonerSearchDto.SummonerSearchReindexResponse(
@@ -239,11 +237,11 @@ public class SummonerSearchService {
             );
             JsonNode body = response.getBody();
             if (body == null) {
-                throw new IllegalStateException("Elasticsearch 검색 응답이 비어 있습니다.");
+                throw new SearchUnavailableFail("Elasticsearch 검색 응답이 비어 있습니다.");
             }
             return body;
         } catch (RestClientException e) {
-            throw new IllegalStateException("Elasticsearch 소환사 검색에 실패했습니다. index=" + summonerIndexName, e);
+            throw new SearchUnavailableFail("Elasticsearch 소환사 검색에 실패했습니다. index=" + summonerIndexName, e);
         }
     }
 
@@ -387,10 +385,10 @@ public class SummonerSearchService {
         return properties;
     }
 
-    private int bulkIndex(List<Summoner> summoners) {
+    private int bulkIndex(List<SummonerIndexRow> summoners) {
         StringBuilder bulkBody = new StringBuilder();
         int indexedCount = 0;
-        for (Summoner summoner : summoners) {
+        for (SummonerIndexRow summoner : summoners) {
             if (!hasSearchableIdentity(summoner)) {
                 continue;
             }
@@ -450,7 +448,7 @@ public class SummonerSearchService {
         return failures;
     }
 
-    private Map<String, Object> toElasticsearchDocument(Summoner summoner) {
+    private Map<String, Object> toElasticsearchDocument(SummonerIndexRow summoner) {
         String gameName = searchableText(summoner.getGameName());
         String trimmedGameName = searchableText(summoner.getTrimmedGameName());
         String tagLine = searchableText(summoner.getTagLine());
@@ -481,7 +479,7 @@ public class SummonerSearchService {
         return document;
     }
 
-    private boolean hasSearchableIdentity(Summoner summoner) {
+    private boolean hasSearchableIdentity(SummonerIndexRow summoner) {
         return summoner != null
                 && hasSearchableToken(summoner.getGameName())
                 && hasSearchableToken(summoner.getTagLine());

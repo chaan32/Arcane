@@ -37,3 +37,10 @@ export const rankingApi = {
       method: "GET",
     }),
 };
+
+// 서버의 미리 받기와 화면이 같은 키를 써야 받아 둔 데이터를 그대로 쓴다
+export const rankingQueryOptions = (tier: RankingTier, page: number) => ({
+  queryKey: ["ranking", tier, page],
+  queryFn: () => rankingApi.getRanking(tier, page),
+  staleTime: 1000 * 60,
+});

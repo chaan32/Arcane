@@ -1,4 +1,7 @@
+"use client";
+
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 
 const NAV_ITEMS = [
   { id: 1, label: "챔피언 분석", href: "/champions", variant: "default" },
@@ -8,13 +11,16 @@ const NAV_ITEMS = [
 ];
 
 export const DesktopNavLinks = () => {
+  const pathname = usePathname();
+
   return (
-    <nav className="hidden items-center gap-8 lg:flex">
+    <nav className="hidden shrink-0 items-center gap-7 lg:flex">
       {NAV_ITEMS.map((item) => (
         <Link
           key={item.id}
           href={item.href}
-          className="rounded-full px-1 py-2 text-sm font-black text-[#69324b] transition-colors hover:text-[#e75491]"
+          aria-current={pathname.startsWith(item.href) ? "page" : undefined}
+          className="flex h-16 items-center whitespace-nowrap border-b-2 border-transparent pt-0.5 text-sm font-semibold text-white/75 transition-colors hover:text-white aria-[current=page]:border-mint aria-[current=page]:text-white"
         >
           {item.label}
         </Link>

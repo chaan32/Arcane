@@ -12,13 +12,24 @@ import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.listener.ContainerProperties;
+import org.springframework.kafka.listener.DefaultErrorHandler;
 
 import java.util.HashMap;
 import java.util.Map;
 
 @Configuration
 public class KafkaConfig {
+    @Value("${spring.kafka.listener.auto-startup:true}")
+    private boolean autoStartup;
+
     private static final int LONG_JOB_MAX_POLL_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+    @Bean
+    public NewTopic matchRefreshRequestedTopic(
+            @Value("${arcane.kafka.topics.match-refresh-requested:arcane.match.refresh.requested}") String topic
+    ) {
+        return TopicBuilder.name(topic).partitions(3).replicas(1).build();
+    }
 
     @Bean
     public NewTopic rankingUpdateRequestedTopic(
@@ -119,12 +130,15 @@ public class KafkaConfig {
 
     @Bean("datasetCollectKafkaListenerContainerFactory")
     public ConcurrentKafkaListenerContainerFactory<String, String> datasetCollectKafkaListenerContainerFactory(
-            ConsumerFactory<String, String> datasetCollectStringConsumerFactory
+            ConsumerFactory<String, String> datasetCollectStringConsumerFactory,
+            DefaultErrorHandler workerKafkaErrorHandler
     ) {
         ConcurrentKafkaListenerContainerFactory<String, String> factory =
                 new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(datasetCollectStringConsumerFactory);
         factory.setConcurrency(1);
+        factory.setAutoStartup(autoStartup);
+        factory.setCommonErrorHandler(workerKafkaErrorHandler);
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL_IMMEDIATE);
         factory.getContainerProperties().setSyncCommits(true);
         return factory;
@@ -202,11 +216,14 @@ public class KafkaConfig {
     @Bean("championAnalysisKafkaListenerContainerFactory")
     public ConcurrentKafkaListenerContainerFactory<String, String> championAnalysisKafkaListenerContainerFactory(
             @Qualifier("championAnalysisStringConsumerFactory")
-            ConsumerFactory<String, String> championAnalysisStringConsumerFactory
+            ConsumerFactory<String, String> championAnalysisStringConsumerFactory,
+            DefaultErrorHandler workerKafkaErrorHandler
     ) {
         ConcurrentKafkaListenerContainerFactory<String, String> factory = new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(championAnalysisStringConsumerFactory);
         factory.setConcurrency(1);
+        factory.setAutoStartup(autoStartup);
+        factory.setCommonErrorHandler(workerKafkaErrorHandler);
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL_IMMEDIATE);
         factory.getContainerProperties().setSyncCommits(true);
         return factory;
@@ -232,11 +249,14 @@ public class KafkaConfig {
     @Bean("gameDataSyncKafkaListenerContainerFactory")
     public ConcurrentKafkaListenerContainerFactory<String, String> gameDataSyncKafkaListenerContainerFactory(
             @Qualifier("gameDataSyncStringConsumerFactory")
-            ConsumerFactory<String, String> gameDataSyncStringConsumerFactory
+            ConsumerFactory<String, String> gameDataSyncStringConsumerFactory,
+            DefaultErrorHandler workerKafkaErrorHandler
     ) {
         ConcurrentKafkaListenerContainerFactory<String, String> factory = new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(gameDataSyncStringConsumerFactory);
         factory.setConcurrency(1);
+        factory.setAutoStartup(autoStartup);
+        factory.setCommonErrorHandler(workerKafkaErrorHandler);
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL_IMMEDIATE);
         factory.getContainerProperties().setSyncCommits(true);
         return factory;

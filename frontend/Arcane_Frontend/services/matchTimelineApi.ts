@@ -3,7 +3,6 @@ import type { MatchTimelineEvent } from "@/types/matchTimeline";
 
 type FetchMatchTimelineParams = {
   matchId: string;
-  puuid: string;
   signal?: AbortSignal;
 };
 
@@ -33,23 +32,10 @@ const withAbortSignal = <T>(promise: Promise<T>, signal?: AbortSignal) => {
   ]);
 };
 
-export const fetchMatchTimeline = ({
-  matchId,
-  puuid,
-  signal,
-}: FetchMatchTimelineParams) => {
-  const params = new URLSearchParams({ matchId, puuid });
-
-  return apiJson<MatchTimelineEvent[]>(
-    `/api/v1/summoner/match/timeline?${params.toString()}`,
-    { method: "GET", signal }
-  );
-};
-
 export const fetchMatchTimelineByParticipants = ({
   matchId,
   signal,
-}: Pick<FetchMatchTimelineParams, "matchId" | "signal">) => {
+}: FetchMatchTimelineParams) => {
   const cachedRequest = timelineByParticipantsCache.get(matchId);
 
   if (cachedRequest) {

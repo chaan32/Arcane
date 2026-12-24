@@ -6,5 +6,4 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public interface SummonerSpellRepository extends JpaRepository<SmmrSpell, Long> {
-    SmmrSpell getSmmrSpellBySpellId(Long id);
 }

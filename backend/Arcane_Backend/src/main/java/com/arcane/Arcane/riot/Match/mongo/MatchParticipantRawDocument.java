@@ -37,6 +37,8 @@ public class MatchParticipantRawDocument {
     @Indexed
     private String puuid;
 
+    private Long summonerId;
+
     private Integer participantIndex;
 
     private String riotIdGameName;
@@ -81,12 +83,15 @@ public class MatchParticipantRawDocument {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
-    public static String makeId(String matchId, ParticipantDto participant) {
-        return matchId + ":" + participant.getPuuid();
+    public static String makeId(String matchId, Long summonerId, String primaryPuuid) {
+        return matchId + ":" + (summonerId == null ? primaryPuuid : "summoner:" + summonerId);
     }
 
     public static MatchParticipantRawDocument create(
+            String documentId,
             String matchId,
+            Long summonerId,
+            String primaryPuuid,
             MatchDto matchDto,
             ParticipantDto participant,
             int participantIndex,
@@ -96,9 +101,10 @@ public class MatchParticipantRawDocument {
         InfoDto info = matchDto.getInfo();
 
         return MatchParticipantRawDocument.builder()
-                .id(makeId(matchId, participant))
+                .id(documentId)
                 .matchId(matchId)
-                .puuid(participant.getPuuid())
+                .puuid(primaryPuuid)
+                .summonerId(summonerId)
                 .participantIndex(participantIndex)
                 .riotIdGameName(participant.getRiotIdGameName())
                 .riotIdTagline(participant.getRiotIdTagline())
@@ -113,6 +119,13 @@ public class MatchParticipantRawDocument {
                 .updatedAt(now)
                 .build()
                 .updateCalculatedFields(participant);
+    }
+
+    MatchParticipantRawDocument linkSummoner(Long id) {
+        if (id != null) {
+            this.summonerId = id;
+        }
+        return this;
     }
 
     public MatchParticipantRawDocument updateFrom(

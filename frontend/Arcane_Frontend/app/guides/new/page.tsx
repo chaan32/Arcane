@@ -10,7 +10,7 @@ import ItemGuidePicker, {
   type GuideItem,
 } from "@/components/guides/ItemGuidePicker";
 import MarkdownPreview from "@/components/guides/MarkdownPreview";
-import { useMockAuth } from "@/hooks/useMockAuth";
+import { useAuth } from "@/hooks/useAuth";
 import type { GuideChampion } from "@/types/community";
 import LoginDialog from "@/components/auth/LoginDialog";
 import { createGuidePost, uploadGuideImage } from "@/services/communityApi";
@@ -25,7 +25,7 @@ const ALLOWED_GUIDE_IMAGE_TYPES = new Set([
 
 export default function NewGuidePage() {
   const router = useRouter();
-  const { user } = useMockAuth();
+  const { user } = useAuth();
   const [isLoginOpen, setIsLoginOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
@@ -123,8 +123,8 @@ export default function NewGuidePage() {
 
   if (!user) {
     return (
-      <div className="min-h-screen bg-[radial-gradient(circle_at_top_left,_#ffe0ee_0%,_#fff6fb_46%,_#fffafd_100%)] px-4 py-12 text-[#69324b]">
-        <div className="mx-auto max-w-[34rem] rounded-[2rem] border border-white/75 bg-white/94 p-8 text-center shadow-[0_26px_72px_rgba(205,79,134,0.16)] ring-1 ring-[#f8dce8]/60">
+      <div className="min-h-screen bg-canvas px-4 py-12 text-ink">
+        <div className="mx-auto max-w-[34rem] rounded-xl border border-line bg-white p-8 text-center">
           <Image
             src="/sad_mumu.png"
             alt="로그인 안내"
@@ -132,12 +132,12 @@ export default function NewGuidePage() {
             height={144}
             className="mx-auto h-36 w-36 object-contain"
           />
-          <h1 className="mt-4 text-2xl font-black">로그인이 필요합니다</h1>
+          <h1 className="mt-4 text-2xl font-bold">로그인이 필요합니다</h1>
           <div className="mt-6 flex justify-center gap-2">
             <button
               type="button"
               onClick={() => setIsLoginOpen(true)}
-              className="rounded-full bg-[#f45f9c] px-5 py-3 text-sm font-black text-white"
+              className="rounded-md bg-primary px-5 py-3 text-sm font-semibold text-white"
             >
               로그인 방법 선택
             </button>
@@ -149,14 +149,11 @@ export default function NewGuidePage() {
   }
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(circle_at_top_left,_#ffe0ee_0%,_#fff6fb_46%,_#fffafd_100%)] px-4 py-8 text-[#69324b]">
+    <div className="min-h-screen bg-canvas px-4 py-8 text-ink">
       <div className="mx-auto grid w-full max-w-[90rem] gap-5 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
-        <section className="rounded-[2rem] border border-white/75 bg-white/94 p-5 shadow-[0_26px_72px_rgba(205,79,134,0.16)] ring-1 ring-[#f8dce8]/60">
+        <section className="rounded-xl border border-line bg-white p-5">
           <div className="mb-5">
-            <div className="mb-2 inline-flex rounded-full bg-[#fff0f7] px-3 py-1 text-xs font-black text-[#e75491] ring-1 ring-[#ffd1e3]">
-              Markdown Editor
-            </div>
-            <h1 className="text-3xl font-black">공략 작성</h1>
+            <h1 className="text-3xl font-bold">공략 작성</h1>
           </div>
 
           <div className="flex flex-col gap-4">
@@ -168,22 +165,22 @@ export default function NewGuidePage() {
               value={title}
               onChange={(event) => setTitle(event.target.value)}
               placeholder="제목"
-              className="h-14 rounded-[1.25rem] border border-[#ffd1e3] bg-[#fffafd] px-4 text-lg font-black text-[#69324b] outline-none placeholder:text-[#bd7b98]"
+              className="h-14 rounded-lg border border-line bg-subtle px-4 text-lg font-bold text-ink outline-none placeholder:text-faint"
             />
             <input
               value={summary}
               onChange={(event) => setSummary(event.target.value)}
               placeholder="요약"
-              className="h-12 rounded-[1.25rem] border border-[#ffd1e3] bg-[#fffafd] px-4 text-sm font-bold text-[#69324b] outline-none placeholder:text-[#bd7b98]"
+              className="h-12 rounded-lg border border-line bg-subtle px-4 text-sm font-medium text-ink outline-none placeholder:text-faint"
             />
             <textarea
               value={markdown}
               onChange={(event) => setMarkdown(event.target.value)}
-              className="min-h-[30rem] resize-y rounded-[1.5rem] border border-[#ffd1e3] bg-[#fffafd] p-4 font-mono text-sm leading-7 text-[#69324b] outline-none placeholder:text-[#bd7b98]"
+              className="min-h-[30rem] resize-y rounded-xl border border-line bg-subtle p-4 font-mono text-sm leading-7 text-ink outline-none placeholder:text-faint"
             />
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex h-12 cursor-pointer items-center gap-2 rounded-full border border-[#ffd1e3] bg-[#fff0f7] px-5 text-sm font-black text-[#e75491] transition-colors hover:bg-[#ffe0ee]">
+                <label className="inline-flex h-12 cursor-pointer items-center gap-2 rounded-md border border-line bg-tint px-5 text-sm font-semibold text-primary transition-colors hover:bg-tint-strong">
                   <ImagePlus className="h-4 w-4" />
                   {isUploadingImages ? "업로드 중" : "이미지 추가"}
                   <input
@@ -201,23 +198,23 @@ export default function NewGuidePage() {
                 type="button"
                 onClick={handleSubmit}
                 disabled={!canSubmit}
-                className="inline-flex h-12 items-center gap-2 rounded-full bg-[#f45f9c] px-6 text-sm font-black text-white shadow-[0_14px_30px_rgba(231,84,145,0.24)] transition-all hover:-translate-y-0.5 hover:bg-[#e75491] disabled:translate-y-0 disabled:cursor-not-allowed disabled:bg-[#f4b6cf]"
+                className="inline-flex h-12 items-center gap-2 rounded-md bg-primary px-6 text-sm font-semibold text-white transition-all hover:bg-primary disabled:cursor-not-allowed disabled:bg-primary-line"
               >
                 {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                 {isSubmitting ? "등록 중" : "등록"}
               </button>
             </div>
             {message && (
-              <p className="text-sm font-bold text-[#a76886]">{message}</p>
+              <p className="text-sm font-medium text-muted">{message}</p>
             )}
           </div>
         </section>
 
-        <section className="rounded-[2rem] border border-white/75 bg-white/94 p-5 shadow-[0_26px_72px_rgba(205,79,134,0.16)] ring-1 ring-[#f8dce8]/60">
+        <section className="rounded-xl border border-line bg-white p-5">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-xl font-black">미리보기</h2>
+            <h2 className="text-xl font-bold">미리보기</h2>
             {selectedChampion && (
-              <span className="rounded-full bg-[#fff0f7] px-3 py-1 text-xs font-black text-[#e75491]">
+              <span className="rounded-md bg-tint px-3 py-1 text-xs font-semibold text-primary">
                 {selectedChampion.nameKo}
               </span>
             )}

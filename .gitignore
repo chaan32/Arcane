@@ -119,3 +119,12 @@ compose.override.yml
 **/.idea/
 .vscode/
 **/.vscode/
+
+# Local dataset/model recovery archives
+/backups/ai/
+
+# 성능 개선 기록 (로컬 전용)
+/upgrade/
+
+# 혼합 시험 결과(소환사 풀 포함)
+perf/mixed/results/

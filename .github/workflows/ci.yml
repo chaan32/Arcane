@@ -1,18 +1,21 @@
 name: Arcane CI
 
 on:
+  workflow_call:
   pull_request:
     branches:
       - main
       - develop
   push:
     branches:
-      - main
       - develop
+
+env:
+  ARCANE_CI_WITHOUT_APP_STACK: "true"
 
 jobs:
   backend:
-    name: Backend Compile
+    name: Backend Tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -28,14 +31,22 @@ jobs:
           java-version: "21"
           cache: gradle
 
-      - name: Compile backend
+      - name: Test backend
         run: |
           chmod +x ./gradlew
-          ./gradlew compileJava -x test --no-daemon
+          ./gradlew test --no-daemon
 
   worker:
-    name: Worker Compile
+    name: Worker Tests
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:alpine
+        ports:
+          - 6379:6379
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      ARCANE_TEST_REDIS_PORT: "6379"
     defaults:
       run:
         working-directory: worker
@@ -50,10 +61,10 @@ jobs:
           java-version: "21"
           cache: gradle
 
-      - name: Compile worker
+      - name: Test worker
         run: |
           chmod +x ./gradlew
-          ./gradlew compileJava -x test --no-daemon
+          ./gradlew test --no-daemon
 
   frontend:
     name: Frontend Type Check
@@ -71,7 +82,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: frontend/Arcane_Frontend/package-lock.json
 
@@ -81,11 +92,14 @@ jobs:
       - name: Type check
         run: npx tsc --noEmit
 
+      - name: Test
+        run: npm test
+
       - name: Build frontend
         run: npm run build
 
   ai:
-    name: AI Server Import Check
+    name: AI Server Tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -109,7 +123,17 @@ jobs:
       - name: Import FastAPI app
         env:
           AI_KAFKA_ENABLED: "false"
-        run: python -c "import main; print(main.health())"
+        run: python -m unittest discover -s arcane_model -p "test_*.py"
+
+  gateway:
+    name: Gateway Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test gateway/server.test.mjs
 
   compose:
     name: Docker Compose Config
@@ -119,4 +143,4 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Validate EC2 compose file
-        run: docker compose --env-file .env.ec2.example -f docker-compose.ec2.yml config
+        run: docker compose --env-file .env.ec2.example -f docker-compose.ec2.yml -f docker-compose.ec2.build.yml config --quiet

@@ -1,7 +1,7 @@
 export function Footer() {
   return (
-    <footer className="w-full bg-background border-t border-gray-200 flex items-center justify-center lg:py-[1.44rem]">
-      <p className="text-d-cap1 text-gray-500 text-center">
+    <footer className="w-full bg-canvas border-t border-line flex items-center justify-center px-4 py-6">
+      <p className="text-d-cap1 text-muted text-center">
         Arcane isn&apos;t endorsed by Riot Games and doesn&apos;t reflect the
         views or opinions of Riot Games or anyone officially involved in
         producing or managing League of Legends.

@@ -1,6 +1,7 @@
 package com.arcane.Arcane.web.PatchNote.dto;
 
 import com.arcane.Arcane.web.PatchNote.domain.PatchNote;
+import jakarta.validation.constraints.NotBlank;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import java.time.LocalDateTime;
@@ -10,7 +11,10 @@ public class PatchNoteDto {
     @Getter
     @NoArgsConstructor
     public static class PatchNoteRequest {
+        @NotBlank(message = "패치노트 제목을 입력해 주세요.")
         private String title;
+
+        @NotBlank(message = "패치노트 내용을 입력해 주세요.")
         private String content;
     }
 

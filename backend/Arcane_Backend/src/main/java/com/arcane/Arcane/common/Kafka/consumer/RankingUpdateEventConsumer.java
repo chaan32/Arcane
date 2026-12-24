@@ -38,7 +38,6 @@ public class RankingUpdateEventConsumer {
                             + " | message=" + event.message()
             ));
         } catch (Exception e) {
-            acknowledge(ack, "RankingUpdateEventConsumer.consumeCompleted", "-");
             log.error(ApiLogSupport.api(
                             "랭킹 갱신 Kafka",
                             "RankingUpdateEventConsumer.consumeCompleted",
@@ -47,6 +46,7 @@ public class RankingUpdateEventConsumer {
                     ),
                     e
             );
+            throw new IllegalStateException("Kafka result processing failed", e);
         }
     }
 
@@ -70,7 +70,6 @@ public class RankingUpdateEventConsumer {
                             + " | message=" + event.message()
             ));
         } catch (Exception e) {
-            acknowledge(ack, "RankingUpdateEventConsumer.consumeFailed", "-");
             log.error(ApiLogSupport.api(
                             "랭킹 갱신 Kafka",
                             "RankingUpdateEventConsumer.consumeFailed",
@@ -79,6 +78,7 @@ public class RankingUpdateEventConsumer {
                     ),
                     e
             );
+            throw new IllegalStateException("Kafka result processing failed", e);
         }
     }
 
@@ -92,6 +92,7 @@ public class RankingUpdateEventConsumer {
                     "커밋 실패",
                     "jobId=" + jobId + " | reason=" + exception.getMessage()
             ));
+            throw exception;
         }
     }
 }

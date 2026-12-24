@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ChampionDetailDto, StyleDto } from "@/types/championDetail";
-import { runeApi } from "@/services/runeApi";
+import { runeApi, toRuneMap } from "@/services/runeApi";
 import type { Rune, RuneTreePath } from "@/types/rune";
 
 // StyleDto에 Rune 정보를 합친 타입
@@ -24,14 +24,6 @@ export function useChampionRunes(
   laneIndex: number
 ): ChampionRunesResult {
   const styles = data[laneIndex]?.detailChampBuild?.perks?.styles;
-  const styleIds = useMemo(() => styles?.map((style) => style.style) ?? [], [styles]);
-
-  const runeQuery = useQuery({
-    queryKey: ["championRunes", styleIds],
-    queryFn: () => runeApi.getRunesByIds(styleIds),
-    enabled: styleIds.length > 0,
-    staleTime: 1000 * 60 * 30,
-  });
 
   const runeTreeQuery = useQuery({
     queryKey: ["runeTree"],
@@ -43,13 +35,13 @@ export function useChampionRunes(
   const builds = useMemo(() => {
     if (!styles) return [];
 
-    const runeData = runeQuery.data ?? {};
+    const runeData = toRuneMap(runeTreeQuery.data ?? []);
 
     return styles.map((style) => ({
       ...style,
       runeInfo: runeData[style.style],
     }));
-  }, [runeQuery.data, styles]);
+  }, [runeTreeQuery.data, styles]);
 
   return {
     builds,

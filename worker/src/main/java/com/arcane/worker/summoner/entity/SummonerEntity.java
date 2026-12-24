@@ -8,6 +8,7 @@ import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.DynamicUpdate;
 
 import java.time.LocalDateTime;
 
@@ -27,6 +28,8 @@ import java.time.LocalDateTime;
                 )
         }
 )
+/** 묶어서 갱신하는 동안 다른 작업이 바꾼 이름이나 프로필을 옛값으로 덮지 않게 바뀐 칸만 저장한다. */
+@DynamicUpdate
 @Getter
 @NoArgsConstructor
 @AllArgsConstructor
@@ -71,6 +74,9 @@ public class SummonerEntity {
 
     @Column(name = "update_at")
     private LocalDateTime updatedAt;
+
+    @Column(name = "match_refreshed_at_ms", insertable = false, updatable = false)
+    private Long matchRefreshedAtMs;
 
     public SummonerEntity(RiotAccountDto dto) {
         this.gameName = dto.gameName();

@@ -2,7 +2,7 @@ import {
   getAuthToken,
   isAuthErrorResponse,
   signOutForAuthError,
-} from "@/lib/mockAuth";
+} from "@/lib/auth";
 import { apiFetch } from "@/services/apiClient";
 
 export interface RankingSchedulerStatus {
@@ -27,6 +27,15 @@ export interface RankingUpdateJobStatus {
   failedAt: string | null;
   message: string | null;
   traceId: string | null;
+}
+
+export interface ServiceReadiness {
+  checkedAt: string;
+  services: {
+    role: "API" | "WORKER" | "GATEWAY" | "AI";
+    status: "READY" | "DEGRADED" | "NOT_READY" | "UNREACHABLE" | "NOT_CONFIGURED";
+    message: string;
+  }[];
 }
 
 export interface ServerStatus {
@@ -58,8 +67,6 @@ export interface ServerStatus {
     maxMs: number;
   };
   monitoring: {
-    prometheusUrl: string;
-    metricsUrl: string;
     healthUrl: string;
   };
 }
@@ -142,6 +149,8 @@ export interface GameDataSyncStatus {
   recentJobs: GameDataSyncJobStatus[];
 }
 
+export type AdminLogServer = "API" | "WORKER" | "GATEWAY";
+
 export interface AdminLogs {
   files: AdminLogFile[];
   selectedFileName: string | null;
@@ -169,7 +178,7 @@ export interface AdminLogFile {
   fileName: string;
   filePath: string;
   displayName: string;
-  source: "api" | "worker";
+  source: "api" | "worker" | "gateway";
   serverName: string;
   active: boolean;
   compressed: boolean;
@@ -183,7 +192,6 @@ export interface AdminDashboard {
   championAnalysis: ChampionAnalysisStatus;
   gameDataSync: GameDataSyncStatus;
   serverStatus: ServerStatus;
-  logs: AdminLogs;
 }
 
 export interface RankingUpdateRequestResponse {
@@ -244,8 +252,25 @@ const adminJson = async <T>(path: string, init?: RequestInit): Promise<T> => {
   return data as T;
 };
 
-export const fetchAdminDashboard = () =>
-  adminJson<AdminDashboard>("/api/v1/admin/dashboard");
+export const fetchServiceReadiness = (signal: AbortSignal) =>
+  adminJson<ServiceReadiness>("/api/v1/admin/service-readiness", { signal, cache: "no-store" });
+
+export interface DatabaseInventoryEntry {
+  name: string;
+  count: number | null;
+}
+
+export interface DatabaseInventory {
+  checkedAt: string;
+  mysql: { available: boolean; entries: DatabaseInventoryEntry[] };
+  mongodb: { available: boolean; entries: DatabaseInventoryEntry[] };
+}
+
+export const fetchDatabaseInventory = (signal: AbortSignal) =>
+  adminJson<DatabaseInventory>("/api/v1/admin/database-inventory", { signal, cache: "no-store" });
+
+export const fetchAdminDashboard = (signal?: AbortSignal) =>
+  adminJson<AdminDashboard>("/api/v1/admin/dashboard?includeLogs=false", { signal, cache: "no-store" });
 
 export const toggleRankingScheduler = (enabled: boolean) =>
   adminJson<RankingSchedulerStatus>("/api/v1/admin/ranking-scheduler", {
@@ -280,11 +305,11 @@ export const requestGameDataSync = () =>
     method: "POST",
   });
 
-export const fetchAdminLogs = (lines = 200, fileName?: string | null) => {
-  const params = new URLSearchParams({ lines: String(lines) });
+export const fetchAdminLogs = (server: AdminLogServer, fileName?: string | null, signal?: AbortSignal) => {
+  const params = new URLSearchParams({ lines: "200", server });
   if (fileName) {
     params.set("fileName", fileName);
   }
 
-  return adminJson<AdminLogs>(`/api/v1/admin/logs?${params.toString()}`);
+  return adminJson<AdminLogs>(`/api/v1/admin/logs?${params.toString()}`, { signal, cache: "no-store" });
 };

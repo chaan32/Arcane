@@ -1,6 +1,14 @@
 package com.arcane.Arcane.common.WebSocket;
 
 import com.arcane.Arcane.common.WebSocket.Stomp.StompJwtChannelInterceptor;
+import com.arcane.Arcane.common.Auth.jwt.JwtAuthorization;
+import org.springframework.messaging.Message;
+import org.springframework.messaging.MessageChannel;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
+import org.springframework.messaging.simp.SimpMessageType;
+import org.springframework.messaging.support.ChannelInterceptor;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.core.Authentication;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
@@ -18,6 +26,8 @@ import java.util.List;
 @RequiredArgsConstructor
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private final StompJwtChannelInterceptor stompJwtChannelInterceptor;
+    private final JwtAuthorization jwtAuthorization;
+    private final AuthenticatedWebSocketSessions sessions;
 
     @Value("${app.cors.allowed-origin-patterns:http://localhost:3000,http://127.0.0.1:3000}")
     private String allowedOriginPatterns;
@@ -39,7 +49,29 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     @Override
     public void configureClientInboundChannel(ChannelRegistration registration) {
-        registration.interceptors(stompJwtChannelInterceptor); // 우리가 만든 인터셉터를 등록함으로써 통해서 JWT 인증 수행을 하도록 함
+        registration.interceptors(stompJwtChannelInterceptor);
+    }
+
+    @Override
+    public void configureClientOutboundChannel(ChannelRegistration registration) {
+        registration.interceptors(new ChannelInterceptor() {
+            @Override
+            public Message<?> preSend(Message<?> message, MessageChannel channel) {
+                if (SimpMessageHeaderAccessor.getMessageType(message.getHeaders()) != SimpMessageType.MESSAGE) {
+                    return message;
+                }
+                Authentication authentication = sessions.find(SimpMessageHeaderAccessor.getSessionId(message.getHeaders()));
+                if (authentication == null) {
+                    return null;
+                }
+                try {
+                    jwtAuthorization.requireCurrent(authentication);
+                    return message;
+                } catch (BadCredentialsException revoked) {
+                    return null;
+                }
+            }
+        });
     }
 
     private List<String> parseAllowedOriginPatterns() {

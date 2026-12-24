@@ -18,6 +18,7 @@ import type {
   MatchPlayerIndex,
 } from "../_types/summonerTypes";
 import {
+  getChampionFallbackIconUrl,
   getChampionIconUrl,
   getItemIconUrl,
   getRuneIconUrl,
@@ -49,20 +50,23 @@ type MatchTeamTableProps = {
 };
 
 type MatchParticipantRowProps = {
-  allParticipants: MatchParticipant[];
-  currentPuuid: string;
+  aiScoreRank: number | null;
   gameDuration: number;
   gameVersion?: string | null;
+  isCurrentSummoner: boolean;
+  isLost: boolean;
+  maxDamage: number;
   player: MatchParticipant;
   rune: Record<number, Rune> | null;
   spell: Record<number, Spell> | null;
+  teamKills: number;
   onSummonerClick: (gameName: string, tagLine: string) => void;
 };
 
 const TEAM_ONE_PLAYERS = [0, 1, 2, 3, 4] as const;
 const TEAM_TWO_PLAYERS = [5, 6, 7, 8, 9] as const;
 const DETAIL_TABS = [
-  { id: "summary", label: "AI 기본 분석" },
+  { id: "summary", label: "ARCANE SCORE 분석" },
   { id: "timeline", label: "시간대별 분석" },
   { id: "build", label: "빌드" },
 ] as const;
@@ -98,8 +102,8 @@ export const MatchDetailPanel = memo(function MatchDetailPanel({
   );
 
   return (
-    <div className="overflow-hidden border-t border-[#f8dce8] bg-[#fffafd] text-[#69324b]">
-      <div className="flex gap-2 border-b border-[#ffe1ed] bg-[#fff7fb] px-4 py-3">
+    <div className="overflow-hidden border-t border-line bg-subtle text-ink">
+      <div className="flex gap-1 border-b border-line bg-subtle px-3 py-2">
         {DETAIL_TABS.map((tab) => {
           const isActive = activeTab === tab.id;
 
@@ -110,8 +114,8 @@ export const MatchDetailPanel = memo(function MatchDetailPanel({
               onClick={() => setActiveTab(tab.id)}
               className={
                 isActive
-                  ? "rounded-full bg-[#f45f9c] px-4 py-2 text-sm font-black text-white shadow-[0_10px_20px_rgba(231,84,145,0.18)]"
-                  : "rounded-full px-4 py-2 text-sm font-black text-[#a76886] transition-colors hover:bg-[#fff0f7] hover:text-[#e75491]"
+                  ? "rounded-md bg-primary px-3 py-1.5 text-sm font-bold text-white"
+                  : "rounded-md px-3 py-1.5 text-sm font-bold text-muted transition-colors hover:bg-tint hover:text-primary"
               }
             >
               {tab.label}
@@ -153,8 +157,8 @@ export const MatchDetailPanel = memo(function MatchDetailPanel({
       )}
 
       {activeTab === "timeline" && (
-        <div className="p-4">
-          <div className="rounded-[1.25rem] border border-[#f8dce8]/80 bg-white/90 p-6 text-sm font-bold text-[#a76886] shadow-[0_16px_36px_rgba(98,56,77,0.08)]">
+        <div className="p-3">
+          <div className="rounded-lg border border-line bg-white px-4 py-3 text-sm text-muted">
             시간대별 분석은 아직 준비 중입니다. 빌드 탭에서 타임라인 기반
             아이템/스킬 빌드를 먼저 확인할 수 있습니다.
           </div>
@@ -179,39 +183,72 @@ const MatchTeamTable = memo(function MatchTeamTable({
   teamLabel,
   onSummonerClick,
 }: MatchTeamTableProps) {
+  const teamPlayers = playerIndexes.map((index) =>
+    getParticipant(players, index)
+  );
+  const teamKills = teamPlayers.reduce((sum, player) => sum + player.kills, 0);
+  // 두 팀을 바로 비교할 수 있게 10명 중 최고 피해량을 100%로 잡는다
+  const maxDamage = Math.max(
+    1,
+    ...allParticipants.map((player) => player.totalDamageDealtToChampions ?? 0)
+  );
+
   return (
-    <div className={isLost ? "bg-[#fff4f6]" : "bg-[#f4f9ff]"}>
-      <div className="flex items-center gap-2 border-b border-[#f8dce8] px-4 py-3">
-        <span
-          className={`font-black ${isLost ? "text-[#ff4f73]" : "text-[#2f80ed]"}`}
-        >
-          {isLost ? "패배" : "승리"}
-        </span>
-        <span className="text-sm font-bold text-[#a76886]">({teamLabel})</span>
-      </div>
-      <table className="w-full text-sm text-[#69324b]">
+    <div
+      className={`overflow-x-auto ${isLost ? "bg-loss-soft" : "bg-win-soft"}`}
+    >
+      <table className="w-full min-w-[60rem] table-fixed text-sm tabular-nums text-ink">
+        <colgroup>
+          <col />
+          <col className="w-[6.25rem]" />
+          <col className="w-[7rem] min-[84rem]:w-[7.5rem]" />
+          <col className="w-[9.5rem] min-[84rem]:w-[15rem]" />
+          <col className="w-[4.5rem] min-[84rem]:w-[5.5rem]" />
+          <col className="w-[4.5rem] min-[84rem]:w-[5.5rem]" />
+          <col className="w-[13.5rem] min-[84rem]:w-[17rem]" />
+        </colgroup>
         <thead>
-          <tr className="border-b border-[#f8dce8] text-sm font-black text-[#a76886]">
-            <th className="w-80 px-5 py-3 text-left"></th>
-            <th className="px-3 py-3">AI-Score</th>
-            <th className="px-3 py-3">KDA</th>
-            <th className="px-3 py-3">피해량</th>
-            <th className="px-3 py-3">CS</th>
-            <th className="px-3 py-3">와드</th>
-            <th className="px-3 py-3">아이템</th>
+          <tr
+            className={`border-b text-[13px] text-ink ${
+              isLost ? "border-loss-line" : "border-win-line"
+            }`}
+          >
+            <th className="whitespace-nowrap py-2 pl-4 text-left font-bold">
+              <span
+                className={`mr-2 text-[15px] font-bold ${
+                  isLost ? "text-loss" : "text-win"
+                }`}
+              >
+                {isLost ? "패배" : "승리"}
+              </span>
+              {teamLabel} · {teamKills}킬
+            </th>
+            <th className="whitespace-nowrap text-xs font-bold">
+              ARCANE SCORE
+            </th>
+            <th className="font-bold">KDA</th>
+            <th className="px-3 text-left font-bold">챔피언 피해량</th>
+            <th className="font-bold">CS</th>
+            <th className="font-bold" title="제어 와드 · 설치 / 제거">
+              와드
+            </th>
+            <th className="pr-4 text-right font-bold">아이템</th>
           </tr>
         </thead>
         <tbody>
-          {playerIndexes.map((index) => (
+          {teamPlayers.map((player) => (
             <MatchParticipantRow
-              key={index}
-              allParticipants={allParticipants}
-              currentPuuid={currentPuuid}
+              key={player.puuid}
+              aiScoreRank={getAiScoreRank(allParticipants, player.puuid)}
               gameDuration={gameDuration}
               gameVersion={gameVersion}
-              player={getParticipant(players, index)}
+              isCurrentSummoner={player.puuid === currentPuuid}
+              isLost={isLost}
+              maxDamage={maxDamage}
+              player={player}
               rune={rune}
               spell={spell}
+              teamKills={teamKills}
               onSummonerClick={onSummonerClick}
             />
           ))}
@@ -222,188 +259,176 @@ const MatchTeamTable = memo(function MatchTeamTable({
 });
 
 const MatchParticipantRow = memo(function MatchParticipantRow({
-  allParticipants,
-  currentPuuid,
+  aiScoreRank,
   gameDuration,
   gameVersion,
+  isCurrentSummoner,
+  isLost,
+  maxDamage,
   player,
   rune,
   spell,
+  teamKills,
   onSummonerClick,
 }: MatchParticipantRowProps) {
-  const gameDurationMinutes = gameDuration / 60;
   const csPerMin =
-    gameDurationMinutes > 0
-      ? (player.totalMinionKills / gameDurationMinutes).toFixed(1)
-      : "0.0";
+    gameDuration > 0 ? player.totalMinionKills / (gameDuration / 60) : 0;
+  const killParticipation =
+    teamKills > 0
+      ? Math.round(((player.kills + player.assists) / teamKills) * 100)
+      : 0;
+  const damage = player.totalDamageDealtToChampions ?? 0;
   const primaryRuneId = player.rune?.mainRune?.mainRune?.id;
   const subRuneStyleId = player.rune?.subRune?.styleId;
-  const isCurrentSummoner = player.puuid === currentPuuid;
+  const smallIcons = [
+    {
+      alt: "소환사 주문 1",
+      src: getSpellIconUrl(spell?.[player.summoner1Id]?.imageFull, gameVersion),
+    },
+    {
+      alt: "핵심 룬",
+      src: getRuneIconUrl(
+        primaryRuneId ? rune?.[primaryRuneId]?.icon : undefined
+      ),
+    },
+    {
+      alt: "소환사 주문 2",
+      src: getSpellIconUrl(spell?.[player.summoner2Id]?.imageFull, gameVersion),
+    },
+    {
+      alt: "보조 룬",
+      src: getRuneIconUrl(
+        subRuneStyleId ? rune?.[subRuneStyleId]?.icon : undefined
+      ),
+    },
+  ];
 
   return (
     <tr
-      className={`border-b transition-colors ${
-        isCurrentSummoner
-          ? "border-[#f45f9c]/65 bg-[#fff0f7] shadow-[inset_0_0_0_2px_rgba(244,95,156,0.34)] hover:bg-[#ffe8f2]"
-          : "border-[#f8dce8] hover:bg-white/70"
+      className={`border-b border-ink/5 text-center last:border-b-0 ${
+        isCurrentSummoner ? "bg-white" : ""
       }`}
     >
-      <td className="px-5 py-3">
-        <div className="flex items-center gap-3">
-          <div className="relative">
+      <td className="py-1.5 pl-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="relative shrink-0">
             <MatchImage
               src={getChampionIconUrl(player.championNameEn, gameVersion)}
-              alt={player.championNameEn}
+              fallbackSrc={getChampionFallbackIconUrl(player.championId)}
+              alt={player.championNameKo || player.championNameEn}
               width={44}
               height={44}
-              className="rounded-2xl shadow-[0_10px_20px_rgba(98,56,77,0.12)]"
+              className="h-11 w-11 rounded-md"
             />
-            <span className="absolute -bottom-1.5 -left-1.5 rounded-md bg-white px-1.5 text-[11px] font-black text-[#69324b] shadow-[inset_0_0_0_1px_rgba(248,220,232,0.9),0_6px_14px_rgba(98,56,77,0.12)]">
+            <span className="absolute -bottom-0.5 -right-0.5 min-w-[18px] rounded bg-ink px-0.5 text-center text-[11px] font-semibold leading-[18px] text-white">
               {player.champLevel}
             </span>
           </div>
-          <div className="flex flex-col gap-1">
-            <MatchImage
-              src={getSpellIconUrl(
-                spell?.[player.summoner1Id]?.imageFull,
-                gameVersion
-              )}
-              alt="spell"
-              width={18}
-              height={18}
-              className="rounded-md"
-              placeholderClassName="rounded-md bg-[#f8e8f0]/80"
-            />
-            <MatchImage
-              src={getSpellIconUrl(
-                spell?.[player.summoner2Id]?.imageFull,
-                gameVersion
-              )}
-              alt="spell"
-              width={18}
-              height={18}
-              className="rounded-md"
-              placeholderClassName="rounded-md bg-[#f8e8f0]/80"
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <MatchImage
-              src={getRuneIconUrl(
-                primaryRuneId ? rune?.[primaryRuneId]?.icon : undefined
-              )}
-              alt="rune"
-              width={18}
-              height={18}
-              className="rounded-md"
-              placeholderClassName="rounded-md bg-[#f8e8f0]/80"
-            />
-            <MatchImage
-              src={getRuneIconUrl(
-                subRuneStyleId ? rune?.[subRuneStyleId]?.icon : undefined
-              )}
-              alt="rune"
-              width={18}
-              height={18}
-              className="rounded-md"
-              placeholderClassName="rounded-md bg-[#f8e8f0]/80"
-            />
+          <div className="grid shrink-0 grid-cols-2 gap-0.5">
+            {smallIcons.map((icon) => (
+              <MatchImage
+                key={icon.alt}
+                src={icon.src}
+                alt={icon.alt}
+                width={21}
+                height={21}
+                className="h-[21px] w-[21px] rounded"
+                placeholderClassName="rounded bg-ink/5"
+              />
+            ))}
           </div>
           <button
             type="button"
-            className="group flex w-56 min-w-0 flex-col items-start rounded-xl px-2 py-1 text-left transition-colors hover:bg-[#fff0f7]"
+            className="group ml-1 min-w-0 flex-1 text-left"
             title={getParticipantLabel(player)}
             onClick={() => onSummonerClick(player.gameName, player.tagLine)}
           >
-            <span className="max-w-full truncate text-base font-black leading-tight text-[#69324b] group-hover:text-[#e75491]">
+            <span className="block truncate text-[15px] font-semibold leading-5 group-hover:text-primary">
               {player.gameName}
+              <span className="ml-1 text-[13px] font-normal text-muted">
+                #{player.tagLine}
+              </span>
             </span>
-            <span className="max-w-full truncate text-xs font-extrabold leading-tight text-[#a76886]">
-              #{player.tagLine}
-            </span>
-            <span className="mt-0.5 flex max-w-full items-center gap-1 text-[11px] font-bold text-[#a76886]">
-              <span className={getParticipantTierBadgeClassName(player)}>
+            <span className="mt-0.5 flex items-center gap-1 whitespace-nowrap text-xs text-muted">
+              <span
+                className={`${getParticipantTierBadgeClassName(player)} h-[18px]!`}
+              >
                 {getParticipantTierShortLabel(player)}
               </span>
-              <span className="truncate">{getTierMetaLabel(player)}</span>
+              {getTierMetaLabel(player)}
             </span>
           </button>
         </div>
       </td>
-      <td className="px-3 py-3 text-center">
-        <div className="flex flex-col items-center">
-          <span className="text-xl font-black text-[#f45f9c]">
-            {getAiScoreValue(player)}
-          </span>
-          <span className="text-xs font-bold text-[#a76886]">
-            {formatAiScoreRank(getAiScoreRank(allParticipants, player.puuid))}
-          </span>
+      <td>
+        <div className="text-lg font-bold leading-5">
+          {getAiScoreValue(player) ?? "미계산"}
+        </div>
+        <div
+          className={`text-[13px] font-bold ${
+            aiScoreRank === 1 ? "text-primary" : "text-ink"
+          }`}
+        >
+          {formatAiScoreRank(aiScoreRank)}
         </div>
       </td>
-      <td className="px-3 py-3 text-center">
-        <div className="flex flex-col items-center">
-          <span className="text-base font-extrabold">
-            {player.kills} /{" "}
-            <span className="font-black text-[#ff4f73]">{player.deaths}</span> /{" "}
-            {player.assists}
-          </span>
-          <span className="whitespace-nowrap text-sm font-bold text-[#a76886]">
-            {player.kda?.toFixed(2) || "Perfect"}
-          </span>
+      <td>
+        <div className="text-[15px] font-semibold leading-5">
+          {player.kills} / <span className="text-loss">{player.deaths}</span> /{" "}
+          {player.assists}
+        </div>
+        <div className="text-[13px] text-muted">
+          {(player.kda ?? 0).toFixed(2)} · {killParticipation}%
         </div>
       </td>
-      <td className="px-3 py-3 text-center">
-        <div className="flex flex-col items-center gap-1">
-          <span className="text-base font-extrabold">
-            {player.totalDamageDealtToChampions?.toLocaleString()}
-          </span>
-          <div className="h-1.5 w-20 overflow-hidden rounded-full bg-[#ffe1ed]">
+      <td className="px-3">
+        <div className="flex items-center gap-2.5">
+          <div className="h-3.5 flex-1 overflow-hidden rounded-sm bg-ink/8">
             <div
-              className="h-full bg-[#ff5f7e]"
-              style={{
-                width: `${Math.min(
-                  100,
-                  (player.totalDamageDealtToChampions / 50000) * 100
-                )}%`,
-              }}
-            ></div>
+              className={`h-full rounded-sm ${isLost ? "bg-loss" : "bg-win"}`}
+              style={{ width: `${(damage / maxDamage) * 100}%` }}
+            />
           </div>
-        </div>
-      </td>
-      <td className="px-3 py-3 text-center">
-        <div className="flex flex-col items-center">
-          <span className="text-base font-extrabold">
-            {player.totalMinionKills}
-          </span>
-          <span className="text-xs font-bold text-[#a76886]">({csPerMin}/분)</span>
-        </div>
-      </td>
-      <td className="px-3 py-3 text-center">
-        <div className="flex flex-col items-center">
-          <span className="text-base font-black text-[#a76886]">
-            {player.visionWardsBoughtInGame}
-          </span>
-          <span className="text-base font-black text-[#a76886]">
-            {player.wardPlaced} / {player.wardKilled}
+          <span
+            className={`w-14 text-right text-[15px] ${
+              damage === maxDamage ? "font-bold" : "font-medium"
+            }`}
+          >
+            {damage.toLocaleString()}
           </span>
         </div>
       </td>
-      <td className="px-3 py-3">
-        <div className="flex justify-center gap-1">
+      <td>
+        <div className="text-[15px] font-semibold leading-5">
+          {player.totalMinionKills}
+        </div>
+        <div className="text-[13px] text-muted">분당 {csPerMin.toFixed(1)}</div>
+      </td>
+      <td>
+        <div className="text-[15px] font-semibold leading-5">
+          {player.visionWardsBoughtInGame}
+        </div>
+        <div className="text-[13px] text-muted">
+          {player.wardPlaced} / {player.wardKilled}
+        </div>
+      </td>
+      <td className="pr-4">
+        <div className="flex justify-end gap-[3px]">
           {getParticipantItems(player).map((itemId, index) =>
             itemId > 0 ? (
               <MatchImage
                 key={index}
                 src={getItemIconUrl(itemId, gameVersion)}
-                alt="item"
-                width={30}
-                height={30}
-                className="rounded-xl shadow-[0_8px_16px_rgba(98,56,77,0.12)]"
+                alt={`아이템 ${index + 1}`}
+                width={32}
+                height={32}
+                className="h-[26px] w-[26px] rounded-md min-[84rem]:h-8 min-[84rem]:w-8"
               />
             ) : (
               <div
                 key={index}
-                className="h-[30px] w-[30px] rounded-xl bg-[#f8e8f0]/80 shadow-inner"
-              ></div>
+                className="h-[26px] w-[26px] rounded-md bg-ink/8 min-[84rem]:h-8 min-[84rem]:w-8"
+              />
             )
           )}
         </div>

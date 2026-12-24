@@ -35,7 +35,6 @@ public class DatasetCollectEventConsumer {
                     "jobId=" + event.jobId() + " | message=" + event.message()
             ));
         } catch (Exception e) {
-            acknowledge(ack, "DatasetCollectEventConsumer.consumeCompleted", "-");
             log.error(ApiLogSupport.api(
                             "데이터 수집 Kafka",
                             "DatasetCollectEventConsumer.consumeCompleted",
@@ -44,6 +43,7 @@ public class DatasetCollectEventConsumer {
                     ),
                     e
             );
+            throw new IllegalStateException("Kafka result processing failed", e);
         }
     }
 
@@ -64,7 +64,6 @@ public class DatasetCollectEventConsumer {
                     "jobId=" + event.jobId() + " | message=" + event.message()
             ));
         } catch (Exception e) {
-            acknowledge(ack, "DatasetCollectEventConsumer.consumeFailed", "-");
             log.error(ApiLogSupport.api(
                             "데이터 수집 Kafka",
                             "DatasetCollectEventConsumer.consumeFailed",
@@ -73,6 +72,7 @@ public class DatasetCollectEventConsumer {
                     ),
                     e
             );
+            throw new IllegalStateException("Kafka result processing failed", e);
         }
     }
 
@@ -86,6 +86,7 @@ public class DatasetCollectEventConsumer {
                     "커밋 실패",
                     "jobId=" + jobId + " | reason=" + exception.getMessage()
             ));
+            throw exception;
         }
     }
 }

@@ -39,7 +39,6 @@ public class ChampionAnalysisEventConsumer {
                             + " | phase=" + event.phase()
             ));
         } catch (Exception e) {
-            acknowledge(ack, "ChampionAnalysisEventConsumer.consumeProgress", "-");
             log.error(ApiLogSupport.api(
                             "챔피언 분석 Kafka",
                             "ChampionAnalysisEventConsumer.consumeProgress",
@@ -48,6 +47,7 @@ public class ChampionAnalysisEventConsumer {
                     ),
                     e
             );
+            throw new IllegalStateException("Kafka result processing failed", e);
         }
     }
 
@@ -73,7 +73,6 @@ public class ChampionAnalysisEventConsumer {
                             + " | champions=" + event.totalChampions()
             ));
         } catch (Exception e) {
-            acknowledge(ack, "ChampionAnalysisEventConsumer.consumeCompleted", "-");
             log.error(ApiLogSupport.api(
                             "챔피언 분석 Kafka",
                             "ChampionAnalysisEventConsumer.consumeCompleted",
@@ -82,6 +81,7 @@ public class ChampionAnalysisEventConsumer {
                     ),
                     e
             );
+            throw new IllegalStateException("Kafka result processing failed", e);
         }
     }
 
@@ -102,7 +102,6 @@ public class ChampionAnalysisEventConsumer {
                     "jobId=" + event.jobId() + " | reason=" + event.reason()
             ));
         } catch (Exception e) {
-            acknowledge(ack, "ChampionAnalysisEventConsumer.consumeFailed", "-");
             log.error(ApiLogSupport.api(
                             "챔피언 분석 Kafka",
                             "ChampionAnalysisEventConsumer.consumeFailed",
@@ -111,6 +110,7 @@ public class ChampionAnalysisEventConsumer {
                     ),
                     e
             );
+            throw new IllegalStateException("Kafka result processing failed", e);
         }
     }
 
@@ -124,6 +124,7 @@ public class ChampionAnalysisEventConsumer {
                     "커밋 실패",
                     "jobId=" + jobId + " | reason=" + exception.getMessage()
             ));
+            throw exception;
         }
     }
 }

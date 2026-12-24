@@ -13,7 +13,7 @@ spring:
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
     listener:
-      ack-mode: manual
+      ack-mode: manual_immediate
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
@@ -33,9 +33,11 @@ spring:
     hibernate:
       ddl-auto: update
     show-sql: false
+    open-in-view: false
     properties:
       hibernate:
         format_sql: true
+        default_batch_fetch_size: 100
   data:
     redis:
       host: ${SPRING_DATA_REDIS_HOST}
@@ -81,6 +83,10 @@ spring:
 server:
   address: 0.0.0.0
   port : 8080
+  compression:
+    enabled: true
+    mime-types: application/json
+    min-response-size: 2KB
 
 jwt:
   secret: ${JWT_SECRET}
@@ -109,7 +115,16 @@ app:
   oauth2:
     redirect-uri: ${OAUTH2_SUCCESS_REDIRECT_URI}
     failure-redirect-uri: ${OAUTH2_FAILURE_REDIRECT_URI}
+springdoc:
+  api-docs:
+    enabled: ${arcane.swagger.enabled:false}
+  swagger-ui:
+    enabled: ${arcane.swagger.enabled:false}
+
 management:
+  server:
+    port: 8081
+    address: 127.0.0.1
   endpoints:
     web:
       exposure:
@@ -119,7 +134,8 @@ management:
       application: Arcane
   endpoint:
     health:
-      show-details: always
+      show-details: never
+      show-components: never
 
 
 arcane:

@@ -40,7 +40,7 @@ public class DatasetCollectConsumer {
             topics = "${arcane.kafka.topics.dataset-collect-requested}",
             containerFactory = "datasetCollectKafkaListenerContainerFactory"
     )
-    public void consumeDatasetCollect(String message, Acknowledgment ack) {
+    public void consumeDatasetCollect(String message, Acknowledgment ack) throws Exception {
         DatasetCollectRequestedEvent requestedEvent = null;
         try {
             requestedEvent = objectMapper.readValue(message, DatasetCollectRequestedEvent.class);
@@ -67,6 +67,7 @@ public class DatasetCollectConsumer {
 
             DatasetCollectService.CollectResult result = datasetCollectService.collect(requestedEvent);
             publishCompleted(requestedEvent, result);
+            progressService.markCompleted(requestedEvent.jobId(), "데이터 수집 완료");
             acknowledge(ack, requestedEvent.jobId(), "완료 커밋");
 
             log.info(logMessage(
@@ -76,34 +77,19 @@ public class DatasetCollectConsumer {
                             + " | processedMatches=" + result.processedMatches()
                             + " | savedMongoParticipants=" + result.savedMongoParticipants()
             ));
-        } catch (Exception e) {
-            if (e instanceof InterruptedException) {
+        } catch (Exception failure) {
+            if (failure instanceof InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
+                throw interrupted;
             }
-
-            log.error(logMessage(
-                            "DatasetCollectConsumer.consumeDatasetCollect",
-                            "처리 실패",
-                            "jobId=" + (requestedEvent == null ? "-" : requestedEvent.jobId())
-                                    + " | reason=" + e.getMessage()
-                    ),
-                    e
-            );
-
             if (requestedEvent != null) {
-                try {
-                    progressService.markFailed(requestedEvent.jobId(), e.getMessage());
-                } catch (Exception progressException) {
-                    log.warn(logMessage(
-                            "DatasetCollectConsumer.consumeDatasetCollect",
-                            "실패 상태 저장 실패",
-                            "jobId=" + requestedEvent.jobId()
-                                    + " | reason=" + progressException.getMessage()
-                    ));
-                }
-                publishFailed(requestedEvent, e);
+                var failedRequest = requestedEvent;
+                throw new WorkerJobFailure(failure, () -> {
+                    publishFailed(failedRequest, failure);
+                    progressService.markFailed(failedRequest.jobId(), failure.getMessage());
+                });
             }
-            acknowledge(ack, requestedEvent == null ? "-" : requestedEvent.jobId(), "실패 커밋");
+            throw failure;
         } finally {
             MDC.remove("traceId");
             MDC.remove("jobId");
@@ -134,32 +120,21 @@ public class DatasetCollectConsumer {
         ));
     }
 
-    private void publishFailed(DatasetCollectRequestedEvent requestedEvent, Exception exception) {
-        try {
-            DatasetCollectFailEvent failedEvent = new DatasetCollectFailEvent(
-                    UUID.randomUUID().toString(),
-                    requestedEvent.jobId(),
-                    LocalDateTime.now(),
-                    exception.getMessage()
-            );
+    private void publishFailed(DatasetCollectRequestedEvent requestedEvent, Exception exception) throws Exception {
+        DatasetCollectFailEvent failedEvent = new DatasetCollectFailEvent(
+                UUID.randomUUID().toString(),
+                requestedEvent.jobId(),
+                LocalDateTime.now(),
+                exception.getMessage()
+        );
 
-            kafkaTemplate.send(failedTopic, requestedEvent.jobId(), failedEvent)
-                    .get(10, TimeUnit.SECONDS);
-            log.info(logMessage(
-                    "DatasetCollectConsumer.publishFailed",
-                    "실패 이벤트 발행",
-                    "jobId=" + requestedEvent.jobId() + " | topic=" + failedTopic
-            ));
-        } catch (Exception publishException) {
-            log.error(logMessage(
-                            "DatasetCollectConsumer.publishFailed",
-                            "실패 이벤트 발행 실패",
-                            "jobId=" + requestedEvent.jobId()
-                                    + " | reason=" + publishException.getMessage()
-                    ),
-                    publishException
-            );
-        }
+        kafkaTemplate.send(failedTopic, requestedEvent.jobId(), failedEvent)
+                .get(10, TimeUnit.SECONDS);
+        log.info(logMessage(
+                "DatasetCollectConsumer.publishFailed",
+                "실패 이벤트 발행",
+                "jobId=" + requestedEvent.jobId() + " | topic=" + failedTopic
+        ));
     }
 
     private void putTraceContext(DatasetCollectRequestedEvent requestedEvent) {

@@ -29,6 +29,14 @@ public class GuideChatController {
         return ResponseEntity.ok(guideChatService.findMyRooms(loginId));
     }
 
+    @GetMapping("/rooms/{roomId}")
+    public ResponseEntity<GuideChatDto.RoomResponse> getRoom(
+            @PathVariable Long roomId, @AuthenticationPrincipal String loginId,
+            @RequestParam(required = false) Long beforeId,
+            @RequestParam(defaultValue = "50") int size) {
+        return ResponseEntity.ok(guideChatService.findRoom(roomId, loginId, beforeId, size));
+    }
+
     @PostMapping("/guides/{guideId}/room")
     public ResponseEntity<GuideChatDto.RoomResponse> openGuideRoom(
             @PathVariable Long guideId,
@@ -38,12 +46,14 @@ public class GuideChatController {
     }
 
     @PostMapping("/rooms/{roomId}/messages")
-    public ResponseEntity<GuideChatDto.RoomResponse> sendMessage(
+    public ResponseEntity<GuideChatDto.MessageResponse> sendMessage(
             @PathVariable Long roomId,
             @AuthenticationPrincipal String loginId,
             @RequestBody GuideChatDto.SendMessageRequest request
     ) {
-        return ResponseEntity.ok(guideChatService.sendMessage(roomId, loginId, request.getContent()));
+        SocketMessageResult result = guideChatService.sendSocketMessage(roomId, loginId, request.getContent());
+        publishMessage(roomId, result);
+        return ResponseEntity.ok(result.message());
     }
 
     @PostMapping("/rooms/{roomId}/block")
@@ -69,17 +79,20 @@ public class GuideChatController {
         SocketMessageResult result =
                 guideChatService.sendSocketMessage(roomId, principal.getName(), request.getContent());
 
+        publishMessage(roomId, result);
+    }
+
+    private void publishMessage(Long roomId, SocketMessageResult result) {
         messagingTemplate.convertAndSend("/sub/chat/rooms/" + roomId, result.message());
-        result.participantLoginIds().forEach(loginId ->
-                messagingTemplate.convertAndSendToUser(loginId, "/sub/chat/rooms", result.room())
-        );
+        result.userRooms().forEach((loginId, summary) ->
+                messagingTemplate.convertAndSendToUser(loginId, "/sub/chat/rooms", summary));
     }
 
     @MessageMapping("/chat/rooms/{roomId}/read")
-    public void readRoom(@DestinationVariable Long roomId, Principal principal) {
-        GuideChatDto.RoomResponse room =
-                guideChatService.readRoom(roomId, principal.getName());
-
-        messagingTemplate.convertAndSend("/sub/chat/rooms/" + roomId, room);
+    public void readRoom(@DestinationVariable Long roomId, @Payload GuideChatDto.ReadRequest request,
+                         Principal principal) {
+        GuideChatDto.ReadReceipt receipt = guideChatService.readRoom(roomId, principal.getName(), request.throughMessageId());
+        messagingTemplate.convertAndSend("/sub/chat/rooms/" + roomId, receipt);
+        messagingTemplate.convertAndSendToUser(principal.getName(), "/sub/chat/rooms", receipt);
     }
 }

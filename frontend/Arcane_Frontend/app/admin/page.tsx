@@ -3,7 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Client } from "@stomp/stompjs";
+import { getAuthToken } from "@/lib/auth";
+import { getStompSocketUrl } from "@/services/chatStompClient";
 import {
   Activity,
   AlertCircle,
@@ -19,11 +22,14 @@ import {
   ToggleLeft,
   ToggleRight,
 } from "lucide-react";
-import { useMockAuth } from "@/hooks/useMockAuth";
+import { DatabaseInventoryPanel } from "@/components/admin/DatabaseInventoryPanel";
+import { ServiceReadinessPanel } from "@/components/admin/ServiceReadinessPanel";
+import { useAuth } from "@/hooks/useAuth";
 import { getApiUrl } from "@/constants/api";
 import {
   AdminDashboard,
   AdminLogs,
+  type AdminLogServer,
   AdminReadableLogEntry,
   fetchAdminDashboard,
   fetchAdminLogs,
@@ -89,7 +95,7 @@ const formatDateTime = (value: string | null) => {
 const readableLogLevelClass = (level?: string) => {
   switch (level) {
     case "ERROR":
-      return "bg-[#ffe4e8] text-[#c0392b] ring-[#ffc6ce]";
+      return "bg-loss-soft text-loss ring-loss-line";
     case "WARN":
       return "bg-[#fff1dc] text-[#d66b12] ring-[#ffd8a8]";
     default:
@@ -99,6 +105,7 @@ const readableLogLevelClass = (level?: string) => {
 
 const readableLogSourceLabel = (source?: string) => {
   if (source === "worker") return "Worker";
+  if (source === "gateway") return "Gateway";
   return "API";
 };
 
@@ -147,11 +154,31 @@ const datasetRankingOptions = [
 const rankerLimitOptions = [300, 500, 1000, 5000, 10000];
 const matchCountOptions = [10, 15, 20, 30];
 
+type LiveLogTail = {
+  fileName: string;
+  lines: string[];
+  activities: AdminReadableLogEntry[];
+};
+
+const logServers = [
+  { id: "API", label: "API 서버" },
+  { id: "WORKER", label: "Worker 서버" },
+  { id: "GATEWAY", label: "Riot Match Gateway" },
+] as const;
+
 export default function AdminPage() {
   const router = useRouter();
-  const { user } = useMockAuth();
+  const { user } = useAuth();
   const [dashboard, setDashboard] = useState<AdminDashboard | null>(null);
+  const [logServer, setLogServer] = useState<AdminLogServer>("API");
   const [logs, setLogs] = useState<AdminLogs | null>(null);
+  const [logError, setLogError] = useState("");
+  const [logSocketStatus, setLogSocketStatus] = useState("연결 중");
+  const [logRotated, setLogRotated] = useState(false);
+  const [logPaused, setLogPaused] = useState(false);
+  const logPausedRef = useRef(false);
+  const pendingLogTail = useRef<LiveLogTail | null>(null);
+  const logScroll = useRef<HTMLDivElement>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isToggling, setIsToggling] = useState(false);
   const [isRequestingRankingUpdate, setIsRequestingRankingUpdate] = useState(false);
@@ -196,7 +223,6 @@ export default function AdminPage() {
     try {
       const data = await fetchAdminDashboard();
       setDashboard(data);
-      setLogs(data.logs);
     } catch (error) {
       const message = error instanceof Error ? error.message : "관리자 정보를 불러오지 못했습니다.";
       setErrorMessage(message);
@@ -219,35 +245,141 @@ export default function AdminPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isClearlyNotAdmin]);
 
+  const canLoadLogs = dashboard !== null && !isClearlyNotAdmin;
   useEffect(() => {
-    const rankingStatus = dashboard?.rankingScheduler.latestWorkerJob?.status;
-    const datasetStatus = dashboard?.datasetCollection.latestJob?.status;
-    const championAnalysisStatus = dashboard?.championAnalysis.latestJob?.status;
-    const gameDataSyncStatus = dashboard?.gameDataSync.latestJob?.status;
-    const shouldPoll = [rankingStatus, datasetStatus, championAnalysisStatus, gameDataSyncStatus].some((status) =>
-      status ? ACTIVE_JOB_STATUSES.has(status) : false
-    );
+    if (!canLoadLogs) return;
 
-    if (!shouldPoll) {
-      return;
+    const controller = new AbortController();
+    setIsRefreshingLogs(true);
+    setLogError("");
+    void fetchAdminLogs(logServer, null, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setLogs(data);
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setLogError(error instanceof Error ? error.message : "로그를 불러오지 못했습니다.");
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setIsRefreshingLogs(false);
+      });
+
+    return () => controller.abort();
+  }, [canLoadLogs, logServer]);
+
+  const selectedLogFile = logs?.files.find((file) => file.fileName === logs.selectedFileName);
+  const liveLogFileName = selectedLogFile?.active ? selectedLogFile.fileName : null;
+
+  const applyLogTail = (tail: LiveLogTail) => {
+    setLogs((current) => current?.selectedFileName === tail.fileName
+      ? { ...current, lines: tail.lines, activities: tail.activities }
+      : current);
+  };
+
+  const changeLogPaused = (paused: boolean) => {
+    logPausedRef.current = paused;
+    setLogPaused(paused);
+    if (!paused && pendingLogTail.current) {
+      applyLogTail(pendingLogTail.current);
+      pendingLogTail.current = null;
     }
+  };
 
-    const intervalId = window.setInterval(() => {
-      void fetchAdminDashboard()
-        .then((nextDashboard) => {
-          setDashboard(nextDashboard);
-          setLogs(nextDashboard.logs);
-        })
-        .catch(() => undefined);
-    }, ACTIVE_JOB_POLL_INTERVAL_MS);
+  useEffect(() => {
+    if (!canLoadLogs || !liveLogFileName) return;
 
-    return () => window.clearInterval(intervalId);
-  }, [
+    const token = getAuthToken();
+    if (!token) return;
+
+    let active = true;
+    pendingLogTail.current = null;
+    logPausedRef.current = false;
+    setLogPaused(false);
+    setLogRotated(false);
+    setLogSocketStatus("연결 중");
+
+    const client = new Client({
+      brokerURL: getStompSocketUrl(),
+      connectHeaders: { Authorization: `Bearer ${token}` },
+      reconnectDelay: 5000,
+      onConnect: () => {
+        if (!active) return;
+
+        setLogSocketStatus("실시간 수신 중");
+        client.subscribe(`/sub/admin/logs/${logServer}`, (message) => {
+          if (!active) return;
+          let tail: LiveLogTail;
+          try {
+            tail = JSON.parse(message.body) as LiveLogTail;
+          } catch {
+            return;
+          }
+
+          if (tail.fileName !== liveLogFileName) {
+            setLogRotated(true);
+            return;
+          }
+          if (logPausedRef.current) {
+            pendingLogTail.current = tail;
+          } else {
+            applyLogTail(tail);
+          }
+        });
+      },
+      onWebSocketClose: () => {
+        if (active) setLogSocketStatus("재연결 중");
+      },
+      onStompError: () => {
+        if (!active) return;
+        setLogSocketStatus("연결 실패");
+        void client.deactivate();
+      },
+    });
+    client.activate();
+    return () => {
+      active = false;
+      void client.deactivate();
+    };
+  }, [canLoadLogs, liveLogFileName, logServer]);
+
+  useLayoutEffect(() => {
+    if (liveLogFileName && !logPaused && logScroll.current) {
+      logScroll.current.scrollTop = logScroll.current.scrollHeight;
+    }
+  }, [liveLogFileName, logPaused, logs?.lines]);
+
+  const hasActiveJob = [
     dashboard?.rankingScheduler.latestWorkerJob?.status,
     dashboard?.datasetCollection.latestJob?.status,
     dashboard?.championAnalysis.latestJob?.status,
     dashboard?.gameDataSync.latestJob?.status,
-  ]);
+  ].some((status) => status != null && ACTIVE_JOB_STATUSES.has(status));
+
+  useEffect(() => {
+    if (!hasActiveJob || !canLoadLogs) return;
+
+    const controller = new AbortController();
+    let timer: number;
+    const refresh = async () => {
+      try {
+        const data = await fetchAdminDashboard(controller.signal);
+        if (!controller.signal.aborted) setDashboard(data);
+      } catch {
+        // Retry the status request on the next tick.
+      } finally {
+        if (!controller.signal.aborted) {
+          timer = window.setTimeout(refresh, ACTIVE_JOB_POLL_INTERVAL_MS);
+        }
+      }
+    };
+
+    timer = window.setTimeout(refresh, ACTIVE_JOB_POLL_INTERVAL_MS);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [hasActiveJob, canLoadLogs]);
 
   const handleToggleRankingScheduler = async () => {
     if (!dashboard || isToggling) return;
@@ -282,7 +414,6 @@ export default function AdminPage() {
 
       const nextDashboard = await fetchAdminDashboard();
       setDashboard(nextDashboard);
-      setLogs(nextDashboard.logs);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "랭킹 업데이트 요청을 보내지 못했습니다.");
     } finally {
@@ -315,7 +446,6 @@ export default function AdminPage() {
 
       const nextDashboard = await fetchAdminDashboard();
       setDashboard(nextDashboard);
-      setLogs(nextDashboard.logs);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "데이터 수집 요청을 보내지 못했습니다.");
     } finally {
@@ -336,7 +466,6 @@ export default function AdminPage() {
 
       const nextDashboard = await fetchAdminDashboard();
       setDashboard(nextDashboard);
-      setLogs(nextDashboard.logs);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "챔피언 분석 요청을 보내지 못했습니다.");
     } finally {
@@ -357,7 +486,6 @@ export default function AdminPage() {
 
       const nextDashboard = await fetchAdminDashboard();
       setDashboard(nextDashboard);
-      setLogs(nextDashboard.logs);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "게임 데이터 동기화 요청을 보내지 못했습니다.");
     } finally {
@@ -365,40 +493,26 @@ export default function AdminPage() {
     }
   };
 
-  const handleRefreshLogs = async () => {
-    setIsRefreshingLogs(true);
-    setErrorMessage("");
+  const loadLogFile = async (fileName?: string | null) => {
+    if (isRefreshingLogs) return;
 
+    setIsRefreshingLogs(true);
+    setLogError("");
     try {
-      setLogs(await fetchAdminLogs(200, logs?.selectedFileName));
+      setLogs(await fetchAdminLogs(logServer, fileName));
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "로그를 새로고침하지 못했습니다.");
+      setLogError(error instanceof Error ? error.message : "로그 파일을 불러오지 못했습니다.");
     } finally {
       setIsRefreshingLogs(false);
     }
   };
 
-  const handleSelectLogFile = async (fileName: string) => {
-    if (isRefreshingLogs || fileName === logs?.selectedFileName) return;
-
-    setIsRefreshingLogs(true);
-    setErrorMessage("");
-
-    try {
-      setLogs(await fetchAdminLogs(200, fileName));
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "선택한 로그 파일을 불러오지 못했습니다.");
-    } finally {
-      setIsRefreshingLogs(false);
-    }
-  };
-
-  if (isLoading) {
+  if (isLoading && !dashboard) {
     return (
-      <main className="min-h-[calc(100vh-5rem)] px-4 py-14 text-[#69324b]">
-        <section className="mx-auto flex max-w-[34rem] flex-col items-center rounded-[2rem] bg-white/92 px-8 py-12 shadow-[0_28px_80px_rgba(205,79,134,0.16)] ring-1 ring-[#ffd1e3]/70">
-          <Loader2 className="h-10 w-10 animate-spin text-[#e75491]" />
-          <p className="mt-4 text-sm font-black text-[#a76886]">관리자 대시보드를 불러오는 중입니다.</p>
+      <main className="min-h-[calc(100vh-4rem)] px-4 py-14 text-ink">
+        <section className="mx-auto flex max-w-[34rem] flex-col items-center rounded-xl bg-white px-8 py-12 ring-1 ring-line">
+          <Loader2 className="h-10 w-10 animate-spin text-primary" />
+          <p className="mt-4 text-sm font-semibold text-muted">관리자 대시보드를 불러오는 중입니다.</p>
         </section>
       </main>
     );
@@ -406,14 +520,14 @@ export default function AdminPage() {
 
   if (!dashboard) {
     return (
-      <main className="min-h-[calc(100vh-5rem)] px-4 py-14 text-[#69324b]">
-        <section className="mx-auto max-w-[38rem] rounded-[2rem] bg-white/92 px-8 py-12 text-center shadow-[0_28px_80px_rgba(205,79,134,0.16)] ring-1 ring-[#ffd1e3]/70">
-          <AlertCircle className="mx-auto h-12 w-12 text-[#e75491]" />
-          <h1 className="mt-4 text-2xl font-black">관리자 대시보드를 열 수 없습니다</h1>
-          <p className="mt-3 text-sm font-bold text-[#a76886]">{errorMessage}</p>
+      <main className="min-h-[calc(100vh-4rem)] px-4 py-14 text-ink">
+        <section className="mx-auto max-w-[38rem] rounded-xl bg-white px-8 py-12 text-center ring-1 ring-line">
+          <AlertCircle className="mx-auto h-12 w-12 text-primary" />
+          <h1 className="mt-4 text-2xl font-bold">관리자 대시보드를 열 수 없습니다</h1>
+          <p className="mt-3 text-sm font-medium text-muted">{errorMessage}</p>
           <Link
             href="/"
-            className="mt-6 inline-flex h-12 items-center justify-center rounded-full bg-[#f45f9c] px-6 text-sm font-black text-white shadow-[0_14px_30px_rgba(231,84,145,0.24)]"
+            className="mt-6 inline-flex h-12 items-center justify-center rounded-md bg-primary px-6 text-sm font-semibold text-white"
           >
             메인으로
           </Link>
@@ -425,24 +539,24 @@ export default function AdminPage() {
   const { rankingScheduler, serverStatus } = dashboard;
 
   return (
-    <main className="min-h-[calc(100vh-5rem)] px-4 py-10 text-[#69324b] lg:py-14">
+    <main className="min-h-[calc(100vh-4rem)] px-4 py-10 text-ink lg:py-14">
       <section className="mx-auto max-w-[92rem]">
-        <div className="rounded-[2.25rem] bg-white/92 p-6 shadow-[0_30px_90px_rgba(205,79,134,0.15)] ring-1 ring-[#ffd1e3]/70 lg:p-8">
+        <div className="rounded-xl bg-white p-6 ring-1 ring-line lg:p-8">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <div className="inline-flex items-center gap-2 rounded-full bg-[#fff0f7] px-3 py-1 text-xs font-black text-[#e75491] ring-1 ring-[#ffd1e3]">
+              <div className="inline-flex items-center gap-2 rounded-md bg-tint px-3 py-1 text-xs font-semibold text-primary ring-1 ring-line">
                 <ShieldCheck className="h-4 w-4" />
                 Admin Dashboard
               </div>
-              <h1 className="mt-4 text-3xl font-black lg:text-5xl">관리자 대시보드</h1>
-              <p className="mt-3 max-w-[44rem] break-keep text-sm font-bold leading-6 text-[#a76886]">
+              <h1 className="mt-4 text-3xl font-bold lg:text-5xl">관리자 대시보드</h1>
+              <p className="mt-3 max-w-[44rem] break-keep text-sm font-medium leading-6 text-muted">
                 랭킹 자동 갱신, 서버 상태 지표, 애플리케이션 로그를 한 곳에서 확인합니다.
               </p>
             </div>
             <button
               type="button"
               onClick={() => void loadDashboard()}
-              className="inline-flex h-12 items-center gap-2 rounded-full border border-[#ffd1e3] bg-[#fff7fb] px-5 text-sm font-black text-[#e75491] transition-colors hover:bg-[#ffe0ee]"
+              className="inline-flex h-12 items-center gap-2 rounded-md border border-line bg-subtle px-5 text-sm font-semibold text-primary transition-colors hover:bg-tint-strong"
             >
               <RefreshCw className="h-4 w-4" />
               새로고침
@@ -450,22 +564,22 @@ export default function AdminPage() {
           </div>
 
           {errorMessage && (
-            <div className="mt-5 rounded-[1.25rem] bg-[#fff0f7] px-4 py-3 text-sm font-black text-[#e75491] ring-1 ring-[#ffd1e3]">
+            <div className="mt-5 rounded-lg bg-loss-soft px-4 py-3 text-sm font-semibold text-loss ring-1 ring-loss-line">
               {errorMessage}
             </div>
           )}
 
           <div className="mt-8 grid gap-5 xl:grid-cols-[0.9fr_1.1fr]">
-            <section className="rounded-[2rem] bg-[#fff7fb] p-5 ring-1 ring-[#ffd1e3]/70">
+            <section className="rounded-xl bg-subtle p-5 ring-1 ring-line">
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <p className="text-sm font-black text-[#a76886]">랭킹 자동 갱신</p>
-                  <h2 className="mt-1 text-2xl font-black">
+                  <p className="text-sm font-semibold text-muted">랭킹 자동 갱신</p>
+                  <h2 className="mt-1 text-2xl font-bold">
                     {rankingScheduler.enabled
                       ? `${formatInterval(rankingScheduler.intervalMinutes)}마다 실행 중`
                       : "자동 실행 꺼짐"}
                   </h2>
-                  <p className="mt-2 text-sm font-bold text-[#a76886]">
+                  <p className="mt-2 text-sm font-medium text-muted">
                     상태: {rankingScheduler.running ? "업데이트 진행 중" : rankingScheduler.lastResult}
                   </p>
                 </div>
@@ -474,7 +588,7 @@ export default function AdminPage() {
                     type="button"
                     onClick={() => void handleRequestRankingUpdate()}
                     disabled={isRequestingRankingUpdate}
-                    className="inline-flex h-14 items-center gap-2 rounded-full bg-[#f45f9c] px-4 text-sm font-black text-white shadow-[0_14px_30px_rgba(231,84,145,0.22)] transition-transform hover:-translate-y-0.5 disabled:translate-y-0 disabled:opacity-60"
+                    className="inline-flex h-14 items-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-white transition-transform disabled:opacity-60"
                   >
                     {isRequestingRankingUpdate ? (
                       <Loader2 className="h-5 w-5 animate-spin" />
@@ -487,7 +601,7 @@ export default function AdminPage() {
                     type="button"
                     onClick={handleToggleRankingScheduler}
                     disabled={isToggling}
-                    className="inline-flex h-14 items-center gap-2 rounded-full bg-white px-4 text-sm font-black text-[#e75491] shadow-[0_14px_30px_rgba(205,79,134,0.12)] ring-1 ring-[#ffd1e3] disabled:opacity-60"
+                    className="inline-flex h-14 items-center gap-2 rounded-md bg-white px-4 text-sm font-semibold text-primary ring-1 ring-line disabled:opacity-60"
                   >
                     {isToggling ? (
                       <Loader2 className="h-5 w-5 animate-spin" />
@@ -523,28 +637,28 @@ export default function AdminPage() {
                 />
               </div>
               {rankingScheduler.lastErrorMessage && (
-                <p className="mt-4 rounded-[1rem] bg-white px-4 py-3 text-sm font-bold text-[#e75491] ring-1 ring-[#ffd1e3]">
+                <p className="mt-4 rounded-lg bg-loss-soft px-4 py-3 text-sm font-medium text-loss ring-1 ring-loss-line">
                   {rankingScheduler.lastErrorMessage}
                 </p>
               )}
               {rankingUpdateMessage && (
-                <p className="mt-4 rounded-[1rem] bg-white px-4 py-3 text-sm font-bold text-[#e75491] ring-1 ring-[#ffd1e3]">
+                <p className="mt-4 rounded-lg bg-white px-4 py-3 text-sm font-medium text-primary ring-1 ring-line">
                   {rankingUpdateMessage}
                 </p>
               )}
               {rankingScheduler.latestWorkerJob && (
-                <div className="mt-4 rounded-[1.25rem] bg-white/92 px-4 py-3 text-sm font-bold text-[#a76886] ring-1 ring-[#ffd1e3]/80">
+                <div className="mt-4 rounded-lg bg-white px-4 py-3 text-sm font-medium text-muted ring-1 ring-line">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="font-black text-[#69324b]">최근 worker 작업</p>
-                    <span className="rounded-full bg-[#fff0f7] px-3 py-1 text-xs font-black text-[#e75491]">
+                    <p className="font-bold text-ink">최근 worker 작업</p>
+                    <span className="rounded-md bg-tint px-3 py-1 text-xs font-semibold text-primary">
                       {formatJobStatus(rankingScheduler.latestWorkerJob.status)}
                     </span>
                   </div>
                   <p className="mt-2 break-keep">{rankingScheduler.latestWorkerJob.message ?? "메시지 없음"}</p>
-                  <p className="mt-1 break-all text-xs text-[#bd7b98]">
+                  <p className="mt-1 break-all text-xs text-faint">
                     jobId={rankingScheduler.latestWorkerJob.jobId}
                   </p>
-                  <p className="mt-1 text-xs text-[#bd7b98]">
+                  <p className="mt-1 text-xs text-faint">
                     요청 {formatDateTime(rankingScheduler.latestWorkerJob.requestedAt)} · 완료{" "}
                     {formatDateTime(rankingScheduler.latestWorkerJob.completedAt)}
                   </p>
@@ -552,13 +666,13 @@ export default function AdminPage() {
               )}
             </section>
 
-            <section className="rounded-[2rem] bg-[#fff7fb] p-5 ring-1 ring-[#ffd1e3]/70">
+            <section className="rounded-xl bg-subtle p-5 ring-1 ring-line">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-sm font-black text-[#a76886]">서버 상태</p>
-                  <h2 className="mt-1 text-2xl font-black">Actuator / Micrometer 지표</h2>
+                  <p className="text-sm font-semibold text-muted">서버 상태</p>
+                  <h2 className="mt-1 text-2xl font-bold">Actuator / Micrometer 지표</h2>
                 </div>
-                <Server className="h-8 w-8 text-[#e75491]" />
+                <Server className="h-8 w-8 text-primary" />
               </div>
               <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                 <MetricCard
@@ -602,7 +716,7 @@ export default function AdminPage() {
                     href={getApiUrl(path)}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex h-10 items-center rounded-full bg-white px-4 text-xs font-black text-[#e75491] ring-1 ring-[#ffd1e3] transition-colors hover:bg-[#ffe0ee]"
+                    className="inline-flex h-10 items-center rounded-md bg-white px-4 text-xs font-semibold text-primary ring-1 ring-line transition-colors hover:bg-tint-strong"
                   >
                     {key.replace("Url", "")}
                   </a>
@@ -611,15 +725,22 @@ export default function AdminPage() {
             </section>
           </div>
 
-          <section className="mt-5 rounded-[2rem] bg-[#fff7fb] p-5 ring-1 ring-[#ffd1e3]/70">
+          <Link href="/admin/tune" className="my-4 inline-flex rounded border border-line bg-white px-4 py-2 font-semibold text-primary">
+            AI 학습 데이터 채점
+          </Link>
+
+          <ServiceReadinessPanel />
+          <DatabaseInventoryPanel />
+
+          <section className="mt-5 rounded-xl bg-subtle p-5 ring-1 ring-line">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <div className="inline-flex items-center gap-2 rounded-full bg-white px-3 py-1 text-xs font-black text-[#e75491] ring-1 ring-[#ffd1e3]">
+                <div className="inline-flex items-center gap-2 rounded-md bg-white px-3 py-1 text-xs font-semibold text-primary ring-1 ring-line">
                   <Database className="h-4 w-4" />
                   Dataset Collection
                 </div>
-                <h2 className="mt-3 text-2xl font-black">상위 랭커 게임 학습 데이터 수집</h2>
-                <p className="mt-2 max-w-[54rem] break-keep text-sm font-bold leading-6 text-[#a76886]">
+                <h2 className="mt-3 text-2xl font-bold">상위 랭커 게임 학습 데이터 수집</h2>
+                <p className="mt-2 max-w-[54rem] break-keep text-sm font-medium leading-6 text-muted">
                   Redis 랭킹 상위 PUUID를 기준으로 원하는 인원과 게임 수만큼 최근 솔로랭크 매치를 수집하고, MySQL과 MongoDB에 중복 없이 저장합니다.
                 </p>
               </div>
@@ -627,7 +748,7 @@ export default function AdminPage() {
                 type="button"
                 onClick={() => void handleRequestDatasetCollection()}
                 disabled={isRequestingDatasetCollection}
-                className="inline-flex h-14 items-center gap-2 rounded-full bg-[#f45f9c] px-5 text-sm font-black text-white shadow-[0_14px_30px_rgba(231,84,145,0.22)] transition-transform hover:-translate-y-0.5 disabled:translate-y-0 disabled:opacity-60"
+                className="inline-flex h-14 items-center gap-2 rounded-md bg-primary px-5 text-sm font-semibold text-white transition-transform disabled:opacity-60"
               >
                 {isRequestingDatasetCollection ? (
                   <Loader2 className="h-5 w-5 animate-spin" />
@@ -639,8 +760,8 @@ export default function AdminPage() {
             </div>
 
             <div className="mt-5 grid gap-3 xl:grid-cols-[1.15fr_0.85fr]">
-              <div className="rounded-[1.5rem] bg-white/92 p-4 ring-1 ring-[#ffd1e3]/70">
-                <p className="text-xs font-black text-[#a76886]">랭킹 범위</p>
+              <div className="rounded-xl bg-white p-4 ring-1 ring-line">
+                <p className="text-xs font-semibold text-muted">랭킹 범위</p>
                 <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
                   {datasetRankingOptions.map((option) => {
                     const selected = datasetRankingKey === option.value;
@@ -649,14 +770,14 @@ export default function AdminPage() {
                         key={option.value}
                         type="button"
                         onClick={() => setDatasetRankingKey(option.value)}
-                        className={`rounded-[1rem] px-4 py-3 text-left transition-colors ring-1 ${
+                        className={`rounded-lg px-4 py-3 text-left transition-colors ring-1 ${
                           selected
-                            ? "bg-[#f45f9c] text-white ring-[#f45f9c]"
-                            : "bg-[#fff7fb] text-[#69324b] ring-[#ffd1e3] hover:bg-[#ffe0ee]"
+                            ? "bg-primary text-white ring-primary"
+                            : "bg-subtle text-ink ring-line hover:bg-tint-strong"
                         }`}
                       >
-                        <span className="block text-sm font-black">{option.label}</span>
-                        <span className={`mt-1 block text-xs font-bold ${selected ? "text-white/85" : "text-[#a76886]"}`}>
+                        <span className="block text-sm font-semibold">{option.label}</span>
+                        <span className={`mt-1 block text-xs font-medium ${selected ? "text-white/85" : "text-muted"}`}>
                           {option.detail}
                         </span>
                       </button>
@@ -665,20 +786,20 @@ export default function AdminPage() {
                 </div>
               </div>
 
-              <div className="rounded-[1.5rem] bg-white/92 p-4 ring-1 ring-[#ffd1e3]/70">
+              <div className="rounded-xl bg-white p-4 ring-1 ring-line">
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <p className="text-xs font-black text-[#a76886]">수집 랭커 수</p>
+                    <p className="text-xs font-semibold text-muted">수집 랭커 수</p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       {rankerLimitOptions.map((limit) => (
                         <button
                           key={limit}
                           type="button"
                           onClick={() => setDatasetRankerLimit(limit)}
-                          className={`h-9 rounded-full px-3 text-xs font-black transition-colors ring-1 ${
+                          className={`h-9 rounded-md px-3 text-xs font-semibold transition-colors ring-1 ${
                             datasetRankerLimit === limit
-                              ? "bg-[#f45f9c] text-white ring-[#f45f9c]"
-                              : "bg-[#fff7fb] text-[#e75491] ring-[#ffd1e3] hover:bg-[#ffe0ee]"
+                              ? "bg-primary text-white ring-primary"
+                              : "bg-subtle text-primary ring-line hover:bg-tint-strong"
                           }`}
                         >
                           {limit.toLocaleString("ko-KR")}명
@@ -691,22 +812,22 @@ export default function AdminPage() {
                       max={10000}
                       value={datasetRankerLimit}
                       onChange={(event) => setDatasetRankerLimit(Number(event.target.value))}
-                      className="mt-3 h-11 w-full rounded-full border border-[#ffd1e3] bg-[#fff7fb] px-4 text-sm font-black text-[#69324b] outline-none focus:border-[#f45f9c]"
+                      className="mt-3 h-11 w-full rounded-md border border-line bg-subtle px-4 text-sm font-semibold text-ink outline-none focus:border-primary"
                     />
                   </div>
 
                   <div>
-                    <p className="text-xs font-black text-[#a76886]">1인당 게임 수</p>
+                    <p className="text-xs font-semibold text-muted">1인당 게임 수</p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       {matchCountOptions.map((count) => (
                         <button
                           key={count}
                           type="button"
                           onClick={() => setDatasetMatchCount(count)}
-                          className={`h-9 rounded-full px-3 text-xs font-black transition-colors ring-1 ${
+                          className={`h-9 rounded-md px-3 text-xs font-semibold transition-colors ring-1 ${
                             datasetMatchCount === count
-                              ? "bg-[#f45f9c] text-white ring-[#f45f9c]"
-                              : "bg-[#fff7fb] text-[#e75491] ring-[#ffd1e3] hover:bg-[#ffe0ee]"
+                              ? "bg-primary text-white ring-primary"
+                              : "bg-subtle text-primary ring-line hover:bg-tint-strong"
                           }`}
                         >
                           {count}게임
@@ -719,7 +840,7 @@ export default function AdminPage() {
                       max={100}
                       value={datasetMatchCount}
                       onChange={(event) => setDatasetMatchCount(Number(event.target.value))}
-                      className="mt-3 h-11 w-full rounded-full border border-[#ffd1e3] bg-[#fff7fb] px-4 text-sm font-black text-[#69324b] outline-none focus:border-[#f45f9c]"
+                      className="mt-3 h-11 w-full rounded-md border border-line bg-subtle px-4 text-sm font-semibold text-ink outline-none focus:border-primary"
                     />
                   </div>
                 </div>
@@ -727,37 +848,37 @@ export default function AdminPage() {
             </div>
 
             {datasetCollectionMessage && (
-              <p className="mt-4 rounded-[1rem] bg-white px-4 py-3 text-sm font-bold text-[#e75491] ring-1 ring-[#ffd1e3]">
+              <p className="mt-4 rounded-lg bg-white px-4 py-3 text-sm font-medium text-primary ring-1 ring-line">
                 {datasetCollectionMessage}
               </p>
             )}
 
             {dashboard.datasetCollection.latestJob ? (
-              <div className="mt-5 rounded-[1.5rem] bg-white/92 p-5 shadow-[0_14px_30px_rgba(205,79,134,0.08)] ring-1 ring-[#ffd1e3]/70">
+              <div className="mt-5 rounded-xl bg-white p-5 ring-1 ring-line">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="text-xs font-black text-[#a76886]">
+                    <p className="text-xs font-semibold text-muted">
                       {dashboard.datasetCollection.latestJob.rankingKey ?? "ranking:challenger"}
                     </p>
-                    <h3 className="mt-1 text-xl font-black text-[#69324b]">
+                    <h3 className="mt-1 text-xl font-bold text-ink">
                       {formatJobStatus(dashboard.datasetCollection.latestJob.status)}
                     </h3>
-                    <p className="mt-1 break-keep text-sm font-bold text-[#a76886]">
+                    <p className="mt-1 break-keep text-sm font-medium text-muted">
                       {dashboard.datasetCollection.latestJob.message ?? "진행 메시지 없음"}
                     </p>
                   </div>
-                  <span className="rounded-full bg-[#fff0f7] px-4 py-2 text-xs font-black text-[#e75491] ring-1 ring-[#ffd1e3]">
+                  <span className="rounded-md bg-tint px-4 py-2 text-xs font-semibold text-primary ring-1 ring-line">
                     {dashboard.datasetCollection.latestJob.phase}
                   </span>
                 </div>
 
-                <div className="mt-5 h-3 overflow-hidden rounded-full bg-[#ffe0ee]">
+                <div className="mt-5 h-3 overflow-hidden rounded-full bg-tint-strong">
                   <div
-                    className="h-full rounded-full bg-[#f45f9c] transition-all duration-500"
+                    className="h-full rounded-full bg-primary transition-all duration-500"
                     style={{ width: `${datasetProgressRate}%` }}
                   />
                 </div>
-                <p className="mt-2 text-right text-xs font-black text-[#a76886]">
+                <p className="mt-2 text-right text-xs font-semibold text-muted">
                   {datasetProgressRate.toFixed(1)}%
                 </p>
 
@@ -788,27 +909,27 @@ export default function AdminPage() {
                   />
                 </div>
 
-                <p className="mt-4 break-all text-xs font-bold text-[#bd7b98]">
+                <p className="mt-4 break-all text-xs font-medium text-faint">
                   jobId={dashboard.datasetCollection.latestJob.jobId} · updatedAt{" "}
                   {formatDateTime(dashboard.datasetCollection.latestJob.updatedAt)}
                 </p>
               </div>
             ) : (
-              <div className="mt-5 rounded-[1.5rem] bg-white/82 px-5 py-8 text-center text-sm font-black text-[#a76886] ring-1 ring-[#ffd1e3]/70">
+              <div className="mt-5 rounded-xl bg-white px-5 py-8 text-center text-sm font-semibold text-muted ring-1 ring-line">
                 아직 실행된 데이터 수집 작업이 없습니다.
               </div>
             )}
           </section>
 
-          <section className="mt-5 rounded-[2rem] bg-[#fff7fb] p-5 ring-1 ring-[#ffd1e3]/70">
+          <section className="mt-5 rounded-xl bg-subtle p-5 ring-1 ring-line">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <div className="inline-flex items-center gap-2 rounded-full bg-white px-3 py-1 text-xs font-black text-[#e75491] ring-1 ring-[#ffd1e3]">
+                <div className="inline-flex items-center gap-2 rounded-md bg-white px-3 py-1 text-xs font-semibold text-primary ring-1 ring-line">
                   <RefreshCw className="h-4 w-4" />
                   Game Data Sync
                 </div>
-                <h2 className="mt-3 text-2xl font-black">게임 데이터 동기화</h2>
-                <p className="mt-2 max-w-[54rem] break-keep text-sm font-bold leading-6 text-[#a76886]">
+                <h2 className="mt-3 text-2xl font-bold">게임 데이터 동기화</h2>
+                <p className="mt-2 max-w-[54rem] break-keep text-sm font-medium leading-6 text-muted">
                   Data Dragon 최신 버전을 기준으로 챔피언, 스킬, 아이템, 소환사 주문, 룬 메타데이터를 Worker에서 동기화합니다.
                 </p>
               </div>
@@ -816,7 +937,7 @@ export default function AdminPage() {
                 type="button"
                 onClick={() => void handleRequestGameDataSync()}
                 disabled={isRequestingGameDataSync}
-                className="inline-flex h-14 items-center gap-2 rounded-full bg-[#f45f9c] px-5 text-sm font-black text-white shadow-[0_14px_30px_rgba(231,84,145,0.22)] transition-transform hover:-translate-y-0.5 disabled:translate-y-0 disabled:opacity-60"
+                className="inline-flex h-14 items-center gap-2 rounded-md bg-primary px-5 text-sm font-semibold text-white transition-transform disabled:opacity-60"
               >
                 {isRequestingGameDataSync ? (
                   <Loader2 className="h-5 w-5 animate-spin" />
@@ -828,26 +949,26 @@ export default function AdminPage() {
             </div>
 
             {gameDataSyncMessage && (
-              <p className="mt-4 rounded-[1rem] bg-white px-4 py-3 text-sm font-bold text-[#e75491] ring-1 ring-[#ffd1e3]">
+              <p className="mt-4 rounded-lg bg-white px-4 py-3 text-sm font-medium text-primary ring-1 ring-line">
                 {gameDataSyncMessage}
               </p>
             )}
 
             {dashboard.gameDataSync.latestJob ? (
-              <div className="mt-5 rounded-[1.5rem] bg-white/92 p-5 shadow-[0_14px_30px_rgba(205,79,134,0.08)] ring-1 ring-[#ffd1e3]/70">
+              <div className="mt-5 rounded-xl bg-white p-5 ring-1 ring-line">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="text-xs font-black text-[#a76886]">
+                    <p className="text-xs font-semibold text-muted">
                       Data Dragon {dashboard.gameDataSync.latestJob.version ?? "version 대기"}
                     </p>
-                    <h3 className="mt-1 text-xl font-black text-[#69324b]">
+                    <h3 className="mt-1 text-xl font-bold text-ink">
                       {formatJobStatus(dashboard.gameDataSync.latestJob.status)}
                     </h3>
-                    <p className="mt-1 break-keep text-sm font-bold text-[#a76886]">
+                    <p className="mt-1 break-keep text-sm font-medium text-muted">
                       {dashboard.gameDataSync.latestJob.message ?? "진행 메시지 없음"}
                     </p>
                   </div>
-                  <span className="rounded-full bg-[#fff0f7] px-4 py-2 text-xs font-black text-[#e75491] ring-1 ring-[#ffd1e3]">
+                  <span className="rounded-md bg-tint px-4 py-2 text-xs font-semibold text-primary ring-1 ring-line">
                     {dashboard.gameDataSync.latestJob.version ?? "동기화 대기"}
                   </span>
                 </div>
@@ -879,27 +1000,27 @@ export default function AdminPage() {
                   />
                 </div>
 
-                <p className="mt-4 break-all text-xs font-bold text-[#bd7b98]">
+                <p className="mt-4 break-all text-xs font-medium text-faint">
                   jobId={dashboard.gameDataSync.latestJob.jobId} · requestedAt{" "}
                   {formatDateTime(dashboard.gameDataSync.latestJob.requestedAt)}
                 </p>
               </div>
             ) : (
-              <div className="mt-5 rounded-[1.5rem] bg-white/82 px-5 py-8 text-center text-sm font-black text-[#a76886] ring-1 ring-[#ffd1e3]/70">
+              <div className="mt-5 rounded-xl bg-white px-5 py-8 text-center text-sm font-semibold text-muted ring-1 ring-line">
                 아직 실행된 게임 데이터 동기화 작업이 없습니다.
               </div>
             )}
           </section>
 
-          <section className="mt-5 rounded-[2rem] bg-[#fff7fb] p-5 ring-1 ring-[#ffd1e3]/70">
+          <section className="mt-5 rounded-xl bg-subtle p-5 ring-1 ring-line">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <div className="inline-flex items-center gap-2 rounded-full bg-white px-3 py-1 text-xs font-black text-[#e75491] ring-1 ring-[#ffd1e3]">
+                <div className="inline-flex items-center gap-2 rounded-md bg-white px-3 py-1 text-xs font-semibold text-primary ring-1 ring-line">
                   <BarChart3 className="h-4 w-4" />
                   Champion Analysis
                 </div>
-                <h2 className="mt-3 text-2xl font-black">챔피언 분석 실행</h2>
-                <p className="mt-2 max-w-[54rem] break-keep text-sm font-bold leading-6 text-[#a76886]">
+                <h2 className="mt-3 text-2xl font-bold">챔피언 분석 실행</h2>
+                <p className="mt-2 max-w-[54rem] break-keep text-sm font-medium leading-6 text-muted">
                   MongoDB에 저장된 참가자 raw 데이터를 기준으로 챔피언별 픽, 승패, 아이템, 스펠, 상성 통계 스냅샷을 계산합니다.
                 </p>
               </div>
@@ -907,7 +1028,7 @@ export default function AdminPage() {
                 type="button"
                 onClick={() => void handleRequestChampionAnalysis()}
                 disabled={isRequestingChampionAnalysis}
-                className="inline-flex h-14 items-center gap-2 rounded-full bg-[#f45f9c] px-5 text-sm font-black text-white shadow-[0_14px_30px_rgba(231,84,145,0.22)] transition-transform hover:-translate-y-0.5 disabled:translate-y-0 disabled:opacity-60"
+                className="inline-flex h-14 items-center gap-2 rounded-md bg-primary px-5 text-sm font-semibold text-white transition-transform disabled:opacity-60"
               >
                 {isRequestingChampionAnalysis ? (
                   <Loader2 className="h-5 w-5 animate-spin" />
@@ -919,43 +1040,51 @@ export default function AdminPage() {
             </div>
 
             {championAnalysisMessage && (
-              <p className="mt-4 rounded-[1rem] bg-white px-4 py-3 text-sm font-bold text-[#e75491] ring-1 ring-[#ffd1e3]">
+              <p className="mt-4 rounded-lg bg-white px-4 py-3 text-sm font-medium text-primary ring-1 ring-line">
                 {championAnalysisMessage}
               </p>
             )}
 
+            {["FAILED", "PUBLISH_FAILED"].includes(dashboard.championAnalysis.latestJob?.status ?? "") && (
+              <p role="alert" className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">
+                {dashboard.championAnalysis.latestJob?.message ?? "챔피언 분석에 실패했습니다."}
+              </p>
+            )}
+
             {dashboard.championAnalysis.latestJob ? (
-              <div className="mt-5 rounded-[1.5rem] bg-white/92 p-5 shadow-[0_14px_30px_rgba(205,79,134,0.08)] ring-1 ring-[#ffd1e3]/70">
+              <div className="mt-5 rounded-xl bg-white p-5 ring-1 ring-line">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="text-xs font-black text-[#a76886]">
+                    <p className="text-xs font-semibold text-muted">
                       {dashboard.championAnalysis.latestJob.sourceCollection ?? "riot_match_participant_raw"}
                     </p>
-                    <h3 className="mt-1 text-xl font-black text-[#69324b]">
+                    <h3 className="mt-1 text-xl font-bold text-ink">
                       {formatJobStatus(dashboard.championAnalysis.latestJob.status)}
                     </h3>
-                    <p className="mt-1 break-keep text-sm font-bold text-[#a76886]">
-                      {dashboard.championAnalysis.latestJob.message ?? "진행 메시지 없음"}
-                    </p>
+                    {!["FAILED", "PUBLISH_FAILED"].includes(dashboard.championAnalysis.latestJob.status ?? "") && (
+                      <p className="mt-1 break-keep text-sm font-medium text-muted">
+                        {dashboard.championAnalysis.latestJob.message ?? "진행 메시지 없음"}
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-full bg-[#fff0f7] px-4 py-2 text-xs font-black text-[#e75491] ring-1 ring-[#ffd1e3]">
+                    <span className="rounded-md bg-tint px-4 py-2 text-xs font-semibold text-primary ring-1 ring-line">
                       {clampPercent(dashboard.championAnalysis.latestJob.progressPercent)}%
                     </span>
-                    <span className="rounded-full bg-[#fff0f7] px-4 py-2 text-xs font-black text-[#e75491] ring-1 ring-[#ffd1e3]">
+                    <span className="rounded-md bg-tint px-4 py-2 text-xs font-semibold text-primary ring-1 ring-line">
                       patch {dashboard.championAnalysis.latestJob.patchVersion ?? "대기"}
                     </span>
                   </div>
                 </div>
 
                 <div className="mt-4">
-                  <div className="flex items-center justify-between text-xs font-black text-[#bd7b98]">
+                  <div className="flex items-center justify-between text-xs font-semibold text-faint">
                     <span>{dashboard.championAnalysis.latestJob.phase ?? "REQUESTED"}</span>
                     <span>{clampPercent(dashboard.championAnalysis.latestJob.progressPercent)}%</span>
                   </div>
-                  <div className="mt-2 h-3 overflow-hidden rounded-full bg-[#ffe4ef]">
+                  <div className="mt-2 h-3 overflow-hidden rounded-full bg-tint-strong">
                     <div
-                      className="h-full rounded-full bg-[#f45f9c] transition-[width] duration-500"
+                      className="h-full rounded-full bg-primary transition-[width] duration-500"
                       style={{
                         width: `${clampPercent(dashboard.championAnalysis.latestJob.progressPercent)}%`,
                       }}
@@ -990,40 +1119,80 @@ export default function AdminPage() {
                   />
                 </div>
 
-                <p className="mt-4 break-all text-xs font-bold text-[#bd7b98]">
+                <p className="mt-4 break-all text-xs font-medium text-faint">
                   jobId={dashboard.championAnalysis.latestJob.jobId} · requestedAt{" "}
                   {formatDateTime(dashboard.championAnalysis.latestJob.requestedAt)}
                 </p>
               </div>
             ) : (
-              <div className="mt-5 rounded-[1.5rem] bg-white/82 px-5 py-8 text-center text-sm font-black text-[#a76886] ring-1 ring-[#ffd1e3]/70">
+              <div className="mt-5 rounded-xl bg-white px-5 py-8 text-center text-sm font-semibold text-muted ring-1 ring-line">
                 아직 실행된 챔피언 분석 작업이 없습니다.
               </div>
             )}
           </section>
 
-          <section className="mt-5 rounded-[2rem] bg-[#fff7fb] p-5 ring-1 ring-[#ffd1e3]/70">
+          <section className="mt-5 rounded-xl bg-subtle p-5 ring-1 ring-line">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-sm font-black text-[#a76886]">로그 모니터링</p>
-                <h2 className="mt-1 text-2xl font-black">시간별 애플리케이션 로그</h2>
-                <p className="mt-2 break-all text-xs font-bold text-[#bd7b98]">{logs?.filePath}</p>
+                <p className="text-sm font-semibold text-muted">로그 모니터링</p>
+                <h2 className="mt-1 text-2xl font-bold">시간별 애플리케이션 로그</h2>
+                <p className="mt-2 break-all text-xs font-medium text-faint">{logs?.filePath}</p>
+                <p className="mt-1 text-xs font-medium text-muted">현재 로그는 실시간으로 갱신되며, 이전 로그는 선택한 파일을 그대로 보여줍니다.</p>
               </div>
               <button
                 type="button"
-                onClick={handleRefreshLogs}
+                onClick={() => void loadLogFile(logs?.selectedFileName)}
                 disabled={isRefreshingLogs}
-                className="inline-flex h-11 items-center gap-2 rounded-full bg-white px-4 text-sm font-black text-[#e75491] ring-1 ring-[#ffd1e3] disabled:opacity-60"
+                className="inline-flex h-11 items-center gap-2 rounded-md bg-white px-4 text-sm font-semibold text-primary ring-1 ring-line disabled:opacity-60"
               >
                 {isRefreshingLogs ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
                 로그 새로고침
               </button>
             </div>
 
-            <div className="mt-5 rounded-[1.5rem] bg-white/82 p-3 shadow-[inset_0_0_0_1px_rgba(255,209,227,0.72)]">
+            <div role="group" aria-label="로그 서버 선택" className="mt-4 flex flex-wrap gap-2">
+              {logServers.map(({ id, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={logServer === id}
+                  disabled={isRefreshingLogs}
+                  onClick={() => {
+                    if (id !== logServer) {
+                      setLogs(null);
+                      setLogServer(id);
+                    }
+                  }}
+                  className={`rounded-md px-4 py-2 text-sm font-semibold ring-1 ring-line disabled:cursor-wait ${
+                    logServer === id ? "bg-primary text-white" : "bg-white text-primary hover:bg-tint"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {liveLogFileName && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-muted">
+                <span role="status">{logRotated ? "새 로그 파일로 기록 중" : logPaused ? "실시간 표시 일시정지" : logSocketStatus}</span>
+                {logRotated ? (
+                  <button type="button" className="font-semibold text-primary" onClick={() => void loadLogFile()}>
+                    현재 로그 열기
+                  </button>
+                ) : (
+                  <button type="button" className="font-semibold text-primary" onClick={() => changeLogPaused(!logPaused)}>
+                    {logPaused ? "최신 로그 따라가기" : "일시정지"}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {logError && <p role="alert" className="mt-3 text-sm font-semibold text-red-800">{logError}</p>}
+
+            <div className="mt-5 rounded-xl bg-white p-3 ring-1 ring-line">
               <div className="mb-3 flex items-center justify-between gap-3 px-1">
-                <p className="text-xs font-black text-[#a76886]">로그 파일 선택</p>
-                <p className="text-xs font-bold text-[#bd7b98]">
+                <p className="text-xs font-semibold text-muted">로그 파일 선택</p>
+                <p className="text-xs font-medium text-faint">
                   최근 {logs?.files.length ?? 0}개 파일
                 </p>
               </div>
@@ -1036,25 +1205,21 @@ export default function AdminPage() {
                       <button
                         key={file.filePath}
                         type="button"
-                        onClick={() => void handleSelectLogFile(file.fileName)}
+                        onClick={() => {
+                          if (!isSelected) void loadLogFile(file.fileName);
+                        }}
+                        aria-pressed={isSelected}
                         disabled={isRefreshingLogs}
-                        className={`flex min-w-[11rem] flex-col items-start rounded-[1.1rem] px-4 py-3 text-left transition-all disabled:opacity-60 ${
+                        className={`flex min-w-[11rem] flex-col items-start rounded-lg px-4 py-3 text-left transition-all disabled:opacity-60 ${
                           isSelected
-                            ? "bg-[#f45f9c] text-white shadow-[0_14px_30px_rgba(231,84,145,0.24)]"
-                            : "bg-[#fff7fb] text-[#69324b] ring-1 ring-[#ffd1e3] hover:bg-[#ffe0ee]"
+                            ? "bg-primary text-white"
+                            : "bg-subtle text-ink ring-1 ring-line hover:bg-tint-strong"
                           }`}
                       >
+                        <span className="text-sm font-semibold">{file.displayName}</span>
                         <span
-                          className={`mb-1 rounded-full px-2 py-0.5 text-[0.68rem] font-black ${
-                            isSelected ? "bg-white/18 text-white" : "bg-white text-[#e75491] ring-1 ring-[#ffd1e3]"
-                          }`}
-                        >
-                          {file.serverName}
-                        </span>
-                        <span className="text-sm font-black">{file.displayName}</span>
-                        <span
-                          className={`mt-1 text-xs font-bold ${
-                            isSelected ? "text-white/78" : "text-[#a76886]"
+                          className={`mt-1 text-xs font-medium ${
+                            isSelected ? "text-white/78" : "text-muted"
                           }`}
                         >
                           {file.active ? "실시간 작성 중" : file.compressed ? "압축 로그" : "로그 파일"} · {formatBytes(file.sizeBytes)}
@@ -1064,19 +1229,19 @@ export default function AdminPage() {
                   })}
                 </div>
               ) : (
-                <div className="rounded-[1rem] bg-[#fff7fb] px-4 py-5 text-center text-sm font-bold text-[#a76886]">
-                  생성된 로그 파일이 없습니다.
+                <div className="rounded-lg bg-subtle px-4 py-5 text-center text-sm font-medium text-muted">
+                  {isRefreshingLogs ? "로그를 불러오는 중입니다." : "이 서버에 생성된 로그 파일이 없습니다."}
                 </div>
               )}
             </div>
 
-            <div className="mt-5 rounded-[1.5rem] bg-white/90 p-4 ring-1 ring-[#ffd1e3]/70">
+            <div className="mt-5 rounded-xl bg-white p-4 ring-1 ring-line">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="text-xs font-black text-[#a76886]">읽기 쉬운 활동 로그</p>
-                  <h3 className="mt-1 text-lg font-black text-[#3d1b2b]">사람이 읽는 운영 이벤트</h3>
+                  <p className="text-xs font-semibold text-muted">읽기 쉬운 활동 로그</p>
+                  <h3 className="mt-1 text-lg font-bold text-ink">사람이 읽는 운영 이벤트</h3>
                 </div>
-                <span className="rounded-full bg-[#fff7fb] px-3 py-1 text-xs font-black text-[#e75491] ring-1 ring-[#ffd1e3]">
+                <span className="rounded-md bg-subtle px-3 py-1 text-xs font-semibold text-primary ring-1 ring-line">
                   최근 {readableActivities.length}건
                 </span>
               </div>
@@ -1089,42 +1254,52 @@ export default function AdminPage() {
                     .map((activity, index) => (
                       <div
                         key={`${activity.traceId ?? activity.occurredAt ?? index}-${index}`}
-                        className="rounded-[1.1rem] bg-[#fff7fb] px-4 py-3 ring-1 ring-[#ffd1e3]/80"
+                        className="rounded-lg bg-subtle px-4 py-3 ring-1 ring-line"
                       >
-                        <div className="flex flex-wrap items-center gap-2 text-[0.7rem] font-black">
-                          <span className={`rounded-full px-2 py-0.5 ring-1 ${readableLogLevelClass(activity.level)}`}>
+                        <div className="flex flex-wrap items-center gap-2 text-[0.7rem] font-semibold">
+                          <span className={`rounded-md px-2 py-0.5 ring-1 ${readableLogLevelClass(activity.level)}`}>
                             {activity.level}
                           </span>
-                          <span className="rounded-full bg-white px-2 py-0.5 text-[#e75491] ring-1 ring-[#ffd1e3]">
+                          <span className="rounded-md bg-white px-2 py-0.5 text-primary ring-1 ring-line">
                             {readableLogSourceLabel(activity.source)}
                           </span>
-                          <span className="rounded-full bg-white px-2 py-0.5 text-[#a76886] ring-1 ring-[#ffd1e3]">
+                          <span className="rounded-md bg-white px-2 py-0.5 text-muted ring-1 ring-line">
                             {activity.category}
                           </span>
-                          <span className="text-[#bd7b98]">{activity.occurredAt ?? "시간 정보 없음"}</span>
+                          <span className="text-faint">{activity.occurredAt ?? "시간 정보 없음"}</span>
                         </div>
-                        <p className="mt-2 break-keep text-sm font-black text-[#3d1b2b]">{activity.message}</p>
+                        <p className="mt-2 break-keep text-sm font-semibold text-ink">{activity.message}</p>
                         {activity.detail ? (
-                          <p className="mt-1 break-all text-xs font-bold text-[#a76886]">{activity.detail}</p>
+                          <p className="mt-1 break-all text-xs font-medium text-muted">{activity.detail}</p>
                         ) : null}
-                        <p className="mt-1 break-all text-[0.7rem] font-bold text-[#bd7b98]">
+                        <p className="mt-1 break-all text-[0.7rem] font-medium text-faint">
                           {formatActivityMeta(activity)}
                         </p>
                       </div>
                     ))
                 ) : (
-                  <div className="rounded-[1rem] bg-[#fff7fb] px-4 py-6 text-center text-sm font-bold text-[#a76886]">
-                    아직 사람이 읽을 수 있는 활동 로그가 없습니다. 신규 요청부터 더 자세히 표시됩니다.
+                  <div className="rounded-lg bg-subtle px-4 py-6 text-center text-sm font-medium text-muted">
+                    선택한 파일에 표시할 운영 이벤트가 없습니다.
                   </div>
                 )}
               </div>
             </div>
 
             <div className="mt-5 flex items-center justify-between gap-3 px-1">
-              <p className="text-xs font-black text-[#a76886]">원본 로그</p>
-              <p className="text-xs font-bold text-[#bd7b98]">문제 추적용 상세 로그</p>
+              <p className="text-xs font-semibold text-muted">원본 로그</p>
+              <p className="text-xs font-medium text-faint">문제 추적용 상세 로그</p>
             </div>
-            <div className="mt-5 max-h-[28rem] overflow-auto rounded-[1.5rem] bg-[#281421] p-4 text-xs font-bold leading-6 text-[#ffe6f1] shadow-inner">
+            <div
+              key={logs?.selectedFileName}
+              ref={logScroll}
+              onScroll={(event) => {
+                const box = event.currentTarget;
+                if (liveLogFileName && !logPausedRef.current && box.scrollHeight - box.clientHeight - box.scrollTop > 24) {
+                  changeLogPaused(true);
+                }
+              }}
+              className="mt-5 max-h-[28rem] overflow-auto rounded-xl bg-ink p-4 text-xs font-medium leading-6 text-tint-strong"
+            >
               {logs?.lines.length ? (
                 logs.lines.map((line, index) => (
                   <pre key={`${index}-${line}`} className="whitespace-pre-wrap break-words">
@@ -1132,7 +1307,7 @@ export default function AdminPage() {
                   </pre>
                 ))
               ) : (
-                <p className="text-[#f6bed5]">{logs?.message ?? "표시할 로그가 없습니다."}</p>
+                <p className="text-primary-line">{logs?.message ?? "표시할 로그가 없습니다."}</p>
               )}
             </div>
           </section>
@@ -1154,13 +1329,13 @@ function MetricCard({
   icon: ReactNode;
 }) {
   return (
-    <div className="rounded-[1.5rem] bg-white/92 p-4 shadow-[0_14px_30px_rgba(205,79,134,0.08)] ring-1 ring-[#ffd1e3]/70">
-      <div className="flex items-center justify-between gap-3 text-[#e75491]">
-        <p className="text-xs font-black text-[#a76886]">{label}</p>
+    <div className="rounded-xl bg-white p-4 ring-1 ring-line">
+      <div className="flex items-center justify-between gap-3 text-primary">
+        <p className="text-xs font-semibold text-muted">{label}</p>
         {icon}
       </div>
-      <p className="mt-3 text-xl font-black text-[#69324b]">{value}</p>
-      {detail && <p className="mt-1 text-xs font-bold text-[#a76886]">{detail}</p>}
+      <p className="mt-3 text-xl font-bold text-ink">{value}</p>
+      {detail && <p className="mt-1 text-xs font-medium text-muted">{detail}</p>}
     </div>
   );
 }

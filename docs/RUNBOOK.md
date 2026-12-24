@@ -70,7 +70,7 @@ cd /Users/haechan/Desktop/Arcane/backend/Arcane_Backend
 http://localhost:8080
 ```
 
-Swagger:
+로컬 Swagger는 IntelliJ 실행 구성에서 환경 변수 `ARCANE_SWAGGER_ENABLED=true`와 프로그램 인수 `--server.address=127.0.0.1`을 추가하고 재시작하면 열립니다.
 
 ```text
 http://localhost:8080/swagger-ui/index.html

@@ -1,31 +1,38 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
+@source "./**/*.{ts,tsx}";
+@source "../components/**/*.tsx";
+@source "../lib/markdown.ts";
 
 @theme {
-  /* 컬러 토큰 */
-  /* 위에는 피그마에 따른 토큰 */
-  --color-background: #fff6fb;
-  --color-text-default: #69324b;
+  /* 컬러 토큰: 화면에서는 hex 대신 이 이름만 사용한다 */
+  --color-canvas: #f1f5f3;
+  --color-subtle: #f6f9f8;
+  --color-tint: #e9f2ee;
+  --color-tint-strong: #d8e9e2;
+  --color-line: #d7e1dd;
 
-  /* gray 토큰 */
-  --color-gray-100: #fffafd;
-  --color-gray-200: #fff0f7;
-  --color-gray-300: #ffe0ee;
-  --color-gray-400: #ffd1e3;
-  --color-gray-500: #bd7b98;
-  --color-gray-600: #a76886;
+  --color-ink: #152b26;
+  --color-muted: #4f635d;
+  --color-faint: #64766f;
 
-  /* blue 토큰 */
-  --color-blue-100: #fff0f7;
-  --color-blue-200: #e75491;
-  --color-blue-300: #f45f9c;
-  --color-blue-400: #ff8fba;
-  --color-blue-500: #ffe0ee;
+  /* 헤더, 히어로 배경과 로고에 맞춘 민트 */
+  --color-pine: #10302a;
+  --color-pine-line: #2a4d45;
+  --color-mint: #bfeedb;
 
-  /* 내가 임시로 이름 지은거 - 작업 진행하면서 피그마에 맞게 바꿀 예정 */
-  --color-red: #d13639;
-  --color-gray-patchnote: #c4c7d1;
-  --color-gray-use: #adadad;
-  --color-gray-dummy: #d9d9d9;
+  --color-primary: #0d7a62;
+  --color-primary-strong: #095c4a;
+  --color-primary-line: #86b5a6;
+
+  /* 승패 전용. 다른 용도로 쓰지 않는다 */
+  --color-win: #2560c4;
+  --color-win-soft: #edf3fd;
+  --color-win-line: #bfd4f6;
+  --color-loss: #c9364a;
+  --color-loss-soft: #fcf0f1;
+  --color-loss-line: #f1c3c9;
+
+  --shadow-pop: 0 12px 32px rgb(16 48 42 / 18%);
 
   /* 글꼴 토큰 : 사용하는거 먼저 */
   /* 데스트탑 */
@@ -128,16 +135,26 @@
 
 @layer base {
   html {
-    background: #fff6fb;
+    background: var(--color-canvas);
   }
 
   body {
-    @apply bg-background text-text-default;
-    font-family: var(--font-pretendard);
-    font-weight: 560;
+    @apply bg-canvas text-ink;
+    font-family:
+      "Pretendard Variable",
+      -apple-system,
+      "Apple SD Gothic Neo",
+      "Malgun Gothic",
+      sans-serif;
+    font-weight: 450;
     letter-spacing: 0;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
   }
 
   button,
@@ -149,52 +166,46 @@
 }
 
 @layer components {
-  .ai-score-legendary {
-    position: relative;
-    isolation: isolate;
-    overflow: hidden;
-    background: linear-gradient(
-      115deg,
-      #ff5f7e,
-      #ffd166,
-      #5eead4,
-      #60a5fa,
-      #c084fc,
-      #ff5f7e
-    );
-    background-size: 300% 300%;
-    box-shadow:
-      0 0 0 1px rgb(255 255 255 / 75%),
-      0 8px 24px rgb(231 84 145 / 24%);
-    animation:
-      ai-score-rainbow 3.2s linear infinite,
-      ai-score-pulse 2.2s ease-in-out infinite;
+  /* ARCANE SCORE 90점 이상 전적: 테두리는 카드 전체, 빛줄기는 접힌 줄에만 */
+  .arcane-shine {
+    border: 2px solid transparent;
+    background:
+      linear-gradient(#fff, #fff) padding-box,
+      linear-gradient(115deg, #0d7a62, #34d399, #d1fae5, #2dd4bf, #0d7a62)
+        border-box;
+    background-size:
+      auto,
+      300% 100%;
+    box-shadow: 0 4px 18px rgb(16 185 129 / 40%);
+    animation: arcane-border 4s linear infinite;
   }
 
-  .ai-score-legendary::after {
+  .arcane-shine-row {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .arcane-shine-row::after {
     position: absolute;
-    z-index: 20;
-    top: -25%;
-    bottom: -25%;
-    left: -42%;
-    width: 24%;
-    transform: skewX(-18deg);
-    background: rgb(255 255 255 / 58%);
-    filter: blur(2px);
+    inset: 0 auto 0 0;
+    width: 22%;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgb(52 211 153 / 38%),
+      rgb(255 255 255 / 55%),
+      rgb(52 211 153 / 38%),
+      transparent
+    );
     content: "";
     pointer-events: none;
-    animation: ai-score-shine 2.8s ease-in-out infinite;
-  }
-
-  .ai-score-legendary-text {
-    text-shadow:
-      0 0 12px rgb(255 255 255 / 90%),
-      0 3px 12px rgb(231 84 145 / 22%);
+    transform: translateX(-120%) skewX(-18deg);
+    animation: arcane-sheen 3.6s ease-in-out infinite;
   }
 
   .guide-markdown {
-    color: #69324b;
-    font-weight: 700;
+    color: var(--color-ink);
+    font-weight: 450;
     line-height: 1.85;
     word-break: keep-all;
   }
@@ -206,8 +217,8 @@
   .guide-markdown h1,
   .guide-markdown h2,
   .guide-markdown h3 {
-    color: #69324b;
-    font-weight: 900;
+    color: var(--color-ink);
+    font-weight: 700;
     line-height: 1.25;
   }
 
@@ -218,7 +229,7 @@
 
   .guide-markdown h2 {
     margin-top: 1.75rem;
-    border-bottom: 1px solid #ffe1ed;
+    border-bottom: 1px solid var(--color-line);
     padding-bottom: 0.55rem;
     font-size: 1.55rem;
   }
@@ -226,20 +237,20 @@
   .guide-markdown h3 {
     margin-top: 1.35rem;
     font-size: 1.25rem;
-    color: #8f4f6c;
+    color: var(--color-ink);
   }
 
   .guide-markdown p {
-    color: #7d4860;
+    color: var(--color-muted);
     font-size: 1rem;
   }
 
   .guide-markdown ul,
   .guide-markdown ol {
-    border-radius: 1.25rem;
-    background: #fff7fb;
+    border-radius: 0.5rem;
+    background: var(--color-subtle);
     padding: 1rem 1.2rem 1rem 1.6rem;
-    color: #7d4860;
+    color: var(--color-muted);
   }
 
   .guide-markdown ul {
@@ -255,20 +266,20 @@
   }
 
   .guide-markdown blockquote {
-    border-left: 0.35rem solid #f45f9c;
-    border-radius: 1.1rem;
-    background: #fff0f7;
+    border-left: 3px solid var(--color-primary);
+    border-radius: 0.5rem;
+    background: var(--color-tint);
     padding: 1rem 1.2rem;
-    color: #a76886;
-    font-weight: 800;
+    color: var(--color-muted);
+    font-weight: 500;
   }
 
   .guide-markdown pre {
     overflow-x: auto;
-    border-radius: 1.25rem;
-    background: #69324b;
+    border-radius: 0.5rem;
+    background: var(--color-ink);
     padding: 1rem 1.1rem;
-    color: #fffafd;
+    color: var(--color-subtle);
     font-size: 0.9rem;
     line-height: 1.7;
   }
@@ -280,56 +291,34 @@
   }
 
   .guide-markdown strong {
-    color: #e75491;
-    font-weight: 900;
+    color: var(--color-primary-strong);
+    font-weight: 700;
   }
 
   .guide-markdown em {
-    color: #a76886;
+    color: var(--color-muted);
     font-style: italic;
   }
 }
 
-@keyframes ai-score-rainbow {
-  0% {
-    background-position: 0% 50%;
-  }
-
-  100% {
-    background-position: 300% 50%;
+@keyframes arcane-border {
+  to {
+    background-position:
+      0 0,
+      300% 0;
   }
 }
 
-@keyframes ai-score-pulse {
-  0%,
+@keyframes arcane-sheen {
+  60%,
   100% {
-    box-shadow:
-      0 0 0 1px rgb(255 255 255 / 75%),
-      0 8px 22px rgb(231 84 145 / 20%);
-  }
-
-  50% {
-    box-shadow:
-      0 0 0 1px rgb(255 255 255 / 90%),
-      0 10px 30px rgb(96 165 250 / 34%);
-  }
-}
-
-@keyframes ai-score-shine {
-  0%,
-  38% {
-    left: -42%;
-  }
-
-  68%,
-  100% {
-    left: 128%;
+    transform: translateX(480%) skewX(-18deg);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ai-score-legendary,
-  .ai-score-legendary::after {
+  .arcane-shine,
+  .arcane-shine-row::after {
     animation: none;
   }
 }

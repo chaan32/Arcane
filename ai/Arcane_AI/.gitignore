@@ -20,3 +20,6 @@ models/
 .DS_Store
 .idea/
 .vscode/
+
+# Local preparation runs (datasets and trained artifacts)
+artifacts/

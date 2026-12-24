@@ -15,27 +15,28 @@ export function LaneSelector({
   onLaneChange,
 }: LaneSelectorProps) {
   return (
-    <div className="flex flex-wrap gap-[0.75rem] lg:mb-[1.5rem]">
+    <div className="flex flex-wrap gap-2">
       {data.map((laneData, idx) => (
         <button
           type="button"
           key={laneData.detailChampBuild?.lane ?? idx}
           onClick={() => onLaneChange(idx)}
-          className={`group min-w-[8.5rem] rounded-[0.875rem] border px-[1rem] py-[0.75rem] text-left transition-all cursor-pointer ${
+          aria-pressed={laneIndex === idx}
+          className={`min-w-[7.5rem] cursor-pointer rounded-lg border px-4 py-2.5 text-left transition-colors ${
             laneIndex === idx
-              ? "bg-[#ff7aae] text-white border-[#ff9ac5] shadow-[0_12px_26px_rgba(244,114,182,0.28)]"
-              : "bg-white/90 text-[#8f5570] border-[#ffd1e3] hover:border-[#ff9ac5] hover:bg-[#fff0f7]"
+              ? "border-mint bg-mint text-pine"
+              : "border-pine-line bg-pine/80 text-white hover:border-mint"
           }`}
         >
-          <span className="block text-[0.8rem] font-black uppercase tracking-[0.04em]">
+          <span className="block text-[0.8rem] font-semibold uppercase tracking-[0.04em]">
             {laneData.detailChampBuild?.lane ?? "-"}
           </span>
-          <span className="mt-[0.25rem] block text-[1.45rem] font-black leading-none">
+          <span className="mt-[0.25rem] block text-xl font-bold leading-none">
             {Number(laneData.detailChampInfo?.percent ?? 0).toFixed(1)}%
           </span>
           <span
-            className={`mt-[0.3rem] block text-[0.78rem] font-bold ${
-              laneIndex === idx ? "text-white/90" : "text-[#b06c8b]"
+            className={`mt-[0.3rem] block text-[0.78rem] font-medium ${
+              laneIndex === idx ? "text-pine/80" : "text-white/70"
             }`}
           >
             승률 {Number(laneData.detailChampInfo?.winRate ?? 0).toFixed(1)}%

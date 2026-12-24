@@ -9,6 +9,7 @@ import lombok.Data;
 @Data
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class ParticipantDto {
+    private Integer participantId;
     // 승리 여부
     @JsonProperty("win")
     private Boolean win;

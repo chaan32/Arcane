@@ -1,6 +1,7 @@
 package com.arcane.Arcane.riot.Data.SummonerSpell;
 
 import com.arcane.Arcane.riot.Data.SummonerSpell.dto.SmmrSpellDto;
+import com.arcane.Arcane.riot.Data.SummonerSpell.dto.SummonerSpellView;
 import com.arcane.Arcane.riot.Data.SummonerSpell.dto.SmmrSpellResponseDto;
 import com.arcane.Arcane.riot.Data.SummonerSpell.repository.SummonerSpellRepository;
 import lombok.RequiredArgsConstructor;
@@ -11,6 +12,7 @@ import org.springframework.util.PathMatcher;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.LocalDateTime;
+import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
@@ -50,8 +52,15 @@ public class SummonerSpellService {
             }
         }
     }
-    public SmmrSpell getSmmrSpellById(Long id){
-        return summonerSpellRepository.getSmmrSpellBySpellId (id);
+    public java.util.List<SummonerSpellView> findSpells(java.util.Collection<Long> ids) {
+        var spells = ids == null || ids.isEmpty()
+                ? summonerSpellRepository.findAll()
+                : summonerSpellRepository.findAllById(ids);
+        return spells.stream().map(SummonerSpellView::from).toList();
+    }
+
+    public Optional<SummonerSpellView> findSpell(Long id) {
+        return summonerSpellRepository.findById(id).map(SummonerSpellView::from);
     }
 
     public Boolean isSpellDbEmpty() {

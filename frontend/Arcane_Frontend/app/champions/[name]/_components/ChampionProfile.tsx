@@ -1,4 +1,3 @@
-import { Star } from "@/components/icons/Star";
 import { SkillTooltip } from "@/components/common/SkillTooltip";
 import {
   getDataDragonChampionIconUrl,
@@ -36,7 +35,7 @@ export function ChampionProfile({
 }: ChampionProfileProps) {
   return (
     <div className="flex min-w-0 flex-row items-center gap-[1.5rem]">
-      <div className="relative h-[9rem] w-[9rem] shrink-0 overflow-hidden rounded-[1.25rem] border border-[#ffc4dc] bg-[#fff0f7] shadow-[0_16px_34px_rgba(244,114,182,0.18)]">
+      <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-lg border border-pine-line bg-pine lg:h-32 lg:w-32">
         <Image
           src={getDataDragonChampionIconUrl(
             skill?.imageFull || `${championNameEn}.png`,
@@ -53,11 +52,11 @@ export function ChampionProfile({
       <div className="flex min-w-0 flex-col">
         <div className="mb-[1rem] flex flex-col gap-[0.45rem]">
           {skill?.tags && skill.tags.length > 0 && (
-            <div className="flex flex-row items-center gap-[0.4rem]">
+            <div className="flex flex-row items-center gap-3">
               {skill.tags.map((tag) => (
                 <span
                   key={tag}
-                  className="rounded-full border border-[#ffd1e3] bg-[#fff7fb] px-[0.65rem] py-[0.2rem] text-[0.82rem] font-black text-[#a76886]"
+                  className="text-sm font-medium text-mint"
                 >
                   {translateTag(tag)}
                 </span>
@@ -65,12 +64,9 @@ export function ChampionProfile({
             </div>
           )}
           <div className="flex min-w-0 flex-row items-center gap-[0.5rem]">
-            <h1 className="truncate text-[3rem] font-black leading-none tracking-normal text-[#69324b]">
+            <h1 className="truncate text-3xl font-bold leading-tight text-white lg:text-5xl">
               {championName}
             </h1>
-            <button className="flex h-[2.25rem] w-[2.25rem] shrink-0 items-center justify-center rounded-full border border-[#ffd1e3] bg-white text-text-default transition hover:bg-[#fff0f7]">
-              <Star className="h-[1.45rem] w-[1.45rem]" />
-            </button>
           </div>
         </div>
 
@@ -82,7 +78,7 @@ export function ChampionProfile({
             >
               <Image
                 src={getDataDragonPassiveIconUrl(skill.passive.imageFull, skill.version)}
-                className="h-[3rem] w-[3rem] rounded-[0.5rem] border border-[#ffd1e3] cursor-help"
+                className="h-10 w-10 lg:h-12 lg:w-12 rounded-md border border-pine-line cursor-help"
                 alt="P"
                 width={48}
                 height={48}
@@ -99,7 +95,7 @@ export function ChampionProfile({
             >
               <Image
                 src={getDataDragonSpellIconUrl(spell.imageFull, spell.version || skill.version)}
-                className="h-[3rem] w-[3rem] rounded-[0.5rem] border border-[#ffd1e3] cursor-help"
+                className="h-10 w-10 lg:h-12 lg:w-12 rounded-md border border-pine-line cursor-help"
                 alt={spell.spellKey}
                 width={48}
                 height={48}

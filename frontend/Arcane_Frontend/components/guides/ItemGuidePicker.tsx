@@ -63,21 +63,21 @@ export default function ItemGuidePicker({ onSelect }: ItemGuidePickerProps) {
       <button
         type="button"
         onClick={() => setIsOpen((current) => !current)}
-        className="inline-flex h-12 items-center gap-2 rounded-full border border-[#ffd1e3] bg-[#fff0f7] px-5 text-sm font-black text-[#e75491] transition-colors hover:bg-[#ffe0ee]"
+        className="inline-flex h-12 items-center gap-2 rounded-md border border-line bg-tint px-5 text-sm font-semibold text-primary transition-colors hover:bg-tint-strong"
       >
         <PackageSearch className="h-4 w-4" />
         아이템 삽입
       </button>
 
       {isOpen && (
-        <div className="absolute bottom-[calc(100%+0.75rem)] left-0 z-50 w-[min(36rem,calc(100vw-2rem))] overflow-hidden rounded-[1.5rem] border border-[#ffd1e3] bg-white shadow-[0_24px_58px_rgba(205,79,134,0.2)]">
-          <div className="flex items-center gap-2 border-b border-[#ffe1ed] bg-[#fff7fb] px-4 py-3">
-            <Search className="h-4 w-4 text-[#e75491]" />
+        <div className="absolute bottom-[calc(100%+0.75rem)] left-0 z-50 w-[min(36rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-line bg-white shadow-pop">
+          <div className="flex items-center gap-2 border-b border-line bg-subtle px-4 py-3">
+            <Search className="h-4 w-4 text-primary" />
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="아이템 이름, 태그, ID 검색"
-              className="min-w-0 flex-1 bg-transparent text-sm font-bold text-[#69324b] outline-none placeholder:text-[#bd7b98]"
+              className="min-w-0 flex-1 bg-transparent text-sm font-medium text-ink outline-none placeholder:text-faint"
             />
           </div>
 
@@ -92,20 +92,20 @@ export default function ItemGuidePicker({ onSelect }: ItemGuidePickerProps) {
                     setIsOpen(false);
                     setQuery("");
                   }}
-                  className="flex min-w-0 items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors hover:bg-[#fff0f7]"
+                  className="flex min-w-0 items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-tint"
                 >
                   <Image
                     src={getDataDragonItemIconUrl(item.imageFull)}
                     alt={item.name}
                     width={42}
                     height={42}
-                    className="h-11 w-11 shrink-0 rounded-xl object-cover shadow-[0_8px_16px_rgba(205,79,134,0.12)]"
+                    className="h-11 w-11 shrink-0 rounded-lg object-cover"
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-black text-[#69324b]">
+                    <div className="truncate text-sm font-semibold text-ink">
                       {item.name}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-2 text-xs font-bold text-[#a76886]">
+                    <div className="mt-0.5 flex items-center gap-2 text-xs font-medium text-muted">
                       <span>{item.totalGold.toLocaleString()}G</span>
                       {item.plaintext && (
                         <span className="truncate">{item.plaintext}</span>
@@ -115,7 +115,7 @@ export default function ItemGuidePicker({ onSelect }: ItemGuidePickerProps) {
                 </button>
               ))
             ) : (
-              <div className="col-span-full px-4 py-10 text-center text-sm font-bold text-[#a76886]">
+              <div className="col-span-full px-4 py-10 text-center text-sm font-medium text-muted">
                 검색된 아이템이 없습니다.
               </div>
             )}

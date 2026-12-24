@@ -159,7 +159,9 @@ services:
         condition: service_started
     ports:
       - "8080:8080"
+      - "127.0.0.1:8081:8081"
     environment:
+      MANAGEMENT_SERVER_ADDRESS: 0.0.0.0
       SPRING_DATASOURCE_URL: jdbc:mysql://arcane-db:3306/arcane_db
       SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME}
       SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD}
