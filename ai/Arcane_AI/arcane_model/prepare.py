@@ -9,6 +9,9 @@ from kafka import KafkaProducer, KafkaConsumer, TopicPartition
 from arcane_dataset.config import load_config
 from arcane_dataset.db import ArcaneDatabase, CSV_COLUMNS, normalize_name, pick_csv_columns
 from arcane_dataset.collect import _merge_label
+
+# Docker에서는 /app, 테스트에서는 저장소의 ai/Arcane_AI
+APP_DIR=Path(__file__).resolve().parent.parent
 from arcane_dataset.deeplol import DeepLolCrawler
 
 
@@ -202,10 +205,10 @@ def train_and_backup(args, csv_path, output, state, save):
     temp=archive.with_suffix('.partial')
     with tarfile.open(temp,'w:gz') as tar:
         tar.add(output,arcname='artifacts');tar.add(csv_path,arcname='data/deeplol_training.csv')
-        tar.add('/app/main.py',arcname='source/main.py')
-        tar.add('/app/requirements.txt',arcname='source/requirements.txt')
+        tar.add(APP_DIR/'main.py',arcname='source/main.py')
+        tar.add(APP_DIR/'requirements.txt',arcname='source/requirements.txt')
         tar.add(Path(__file__).parent,arcname='source/arcane_model',filter=lambda t: None if '__pycache__' in t.name else t)
-        tar.add(Path('/app/arcane_dataset'),arcname='source/arcane_dataset',filter=lambda t: None if '__pycache__' in t.name else t)
+        tar.add(APP_DIR/'arcane_dataset',arcname='source/arcane_dataset',filter=lambda t: None if '__pycache__' in t.name else t)
     temp.replace(archive)
     digest=hashlib.sha256()
     with archive.open('rb') as f:
@@ -225,7 +228,7 @@ def main():
     parser.add_argument('--run-id',required=True)
     parser.add_argument('--backup',default='/backup')
     args=parser.parse_args()
-    data=Path('/app/data');data.mkdir(exist_ok=True)
+    data=APP_DIR/'data';data.mkdir(exist_ok=True)
     output=Path('/artifacts')/args.run_id;output.mkdir(parents=True,exist_ok=True)
     state_path=output/'status.json'
     state=json.loads(state_path.read_text()) if state_path.exists() else {'target_rows':args.target_rows}
